@@ -28,10 +28,11 @@ import org.wpewebkit.wpe.WPEInputMethodContext;
 
 /**
  * Bridges Android IME input to WebKit by translating BaseInputConnection callbacks into
- * WPEInputMethodContext operations. deleteSurroundingText is split into before/after halves
- * because WPE's "delete-surrounding" signal is single-sided; sendKeyEvent goes through the parent
- * WebView so IME-synthesised hardware keys follow the same path as physical key presses. Composing
- * text becomes a WebKit preedit, so the page shows it as a composition rather than as final text.
+ * WPEInputMethodContext operations. Commits and composing text go through the WebView's ImeEditor,
+ * which keeps track of the text they leave; composing text becomes a WebKit preedit.
+ * deleteSurroundingText is split into before/after halves because WPE's "delete-surrounding" signal
+ * is single-sided; sendKeyEvent goes through the parent WebView so IME-synthesised hardware keys
+ * follow the same path as physical key presses.
  * A connection goes to the page that the WebView showed when it was made: once that page leaves the WebView, its
  * calls do nothing, until the input method asks for a new connection. While the app types in the field with a
  * WPETextInput, the input method's edits go through the WebView first, see WebView.onKeyboardEdit.
@@ -40,12 +41,14 @@ public class WPEInputConnection extends BaseInputConnection {
     private final WebView webView;
     private final WPEInputMethodContext imContext;
     private final int pageGeneration;
+    private final ImeEditor editor;
 
     public WPEInputConnection(@NonNull WebView webView, boolean fullEditor, @NonNull WPEInputMethodContext imContext) {
         super(webView, fullEditor);
         this.webView = webView;
         this.imContext = imContext;
         this.pageGeneration = webView.getPageGeneration();
+        this.editor = webView.getImeEditor();
     }
 
     @Override
@@ -62,10 +65,9 @@ public class WPEInputConnection extends BaseInputConnection {
         if (!isCurrent())
             return false;
         // Empty text still matters while composing: it replaces the composing text with nothing.
-        String committed = text != null ? text.toString() : "";
-        if (webView.onKeyboardEdit(!committed.isEmpty()))
-            imContext.commitText(committed);
-        return true;
+        if (!webView.onKeyboardEdit(text != null && text.length() > 0))
+            return true;
+        return editor.commitText(text, newCursorPosition);
     }
 
     @Override
@@ -93,28 +95,18 @@ public class WPEInputConnection extends BaseInputConnection {
     public boolean setComposingText(@Nullable CharSequence text, int newCursorPosition) {
         if (!isCurrent())
             return false;
-        String composing = text != null ? text.toString() : "";
-        if (webView.onKeyboardEdit(!composing.isEmpty()))
-            imContext.setPreedit(composing, preeditCursorOffset(composing.length(), newCursorPosition));
-        return true;
+        if (!webView.onKeyboardEdit(text != null && text.length() > 0))
+            return true;
+        return editor.setComposingText(text, newCursorPosition);
     }
 
     @Override
     public boolean finishComposingText() {
         if (!isCurrent())
             return false;
-        if (webView.onKeyboardEdit(false))
-            imContext.finishPreedit();
-        return true;
-    }
-
-    /**
-     * Turns InputConnection's newCursorPosition into an offset in the preedit. A positive one is at or after the end
-     * of the composing text, any other at or before its start, and WebKit keeps the caret inside the preedit, so the
-     * caret ends up at the nearest end.
-     */
-    private static int preeditCursorOffset(int length, int newCursorPosition) {
-        return newCursorPosition > 0 ? length : 0;
+        if (!webView.onKeyboardEdit(false))
+            return true;
+        return editor.finishComposingText();
     }
 
     @Override

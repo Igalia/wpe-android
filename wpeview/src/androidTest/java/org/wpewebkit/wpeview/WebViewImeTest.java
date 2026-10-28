@@ -167,6 +167,10 @@ public class WebViewImeTest {
         + "  editor.addEventListener(type, e => window.events.push(type + ':' + e.data));\n"
         + "</script></body></html>";
 
+    // The test drives its own connection. The device's keyboard would get the selection updates too, take them for
+    // the user moving the cursor, and edit the field as well: never start it.
+    private static void keepKeyboardOut(WebView webView) { webView.inputMethodManager = null; }
+
     // Focuses the page's #editor and returns the WebView's connection to it.
     private static InputConnection focusEditor(ActivityScenario<WebViewTestActivity> scenario) throws Throwable {
         return focusEditor(scenario, "editor");
