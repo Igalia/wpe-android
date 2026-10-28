@@ -68,6 +68,11 @@ public class WPEInputConnection extends BaseInputConnection {
     }
 
     @Override
+    public boolean setSelection(int start, int end) {
+        return editor.setSelection(start, end);
+    }
+
+    @Override
     public boolean deleteSurroundingText(int beforeLength, int afterLength) {
         if (!isCurrent())
             return false;
