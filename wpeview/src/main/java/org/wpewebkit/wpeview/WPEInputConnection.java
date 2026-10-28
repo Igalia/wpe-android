@@ -24,29 +24,23 @@ import android.view.inputmethod.BaseInputConnection;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import org.wpewebkit.wpe.WPEInputMethodContext;
-
 /**
- * Bridges Android IME input to WebKit by translating BaseInputConnection callbacks into
- * WPEInputMethodContext operations. Commits and composing text go through the WebView's ImeEditor,
- * which keeps track of the text they leave; composing text becomes a WebKit preedit.
- * deleteSurroundingText is split into before/after halves because WPE's "delete-surrounding" signal
- * is single-sided; sendKeyEvent goes through the parent WebView so IME-synthesised hardware keys
- * follow the same path as physical key presses.
+ * Bridges Android IME input to WebKit. Edits go through the WebView's ImeEditor, which turns them into
+ * WPEInputMethodContext operations and keeps track of the text they leave; composing text becomes a
+ * WebKit preedit. sendKeyEvent goes through the parent WebView so IME-synthesised hardware keys follow
+ * the same path as physical key presses.
  * A connection goes to the page that the WebView showed when it was made: once that page leaves the WebView, its
  * calls do nothing, until the input method asks for a new connection. While the app types in the field with a
  * WPETextInput, the input method's edits go through the WebView first, see WebView.onKeyboardEdit.
  */
 public class WPEInputConnection extends BaseInputConnection {
     private final WebView webView;
-    private final WPEInputMethodContext imContext;
     private final int pageGeneration;
     private final ImeEditor editor;
 
-    public WPEInputConnection(@NonNull WebView webView, boolean fullEditor, @NonNull WPEInputMethodContext imContext) {
+    public WPEInputConnection(@NonNull WebView webView, boolean fullEditor) {
         super(webView, fullEditor);
         this.webView = webView;
-        this.imContext = imContext;
         this.pageGeneration = webView.getPageGeneration();
         this.editor = webView.getImeEditor();
     }
@@ -76,19 +70,16 @@ public class WPEInputConnection extends BaseInputConnection {
             return false;
         if (!webView.onKeyboardEdit(beforeLength > 0 || afterLength > 0))
             return true;
-        // Java char units per BaseInputConnection contract: supplementary chars count as 2.
-        if (beforeLength > 0)
-            imContext.deleteSurrounding(-beforeLength, beforeLength);
-        if (afterLength > 0)
-            imContext.deleteSurrounding(0, afterLength);
-        return true;
+        return editor.deleteSurroundingText(beforeLength, afterLength);
     }
 
     @Override
     public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
-        // We don't track the local text buffer, so codepoint counts cannot be translated to char
-        // counts accurately; for BMP-only text the two are equivalent.
-        return deleteSurroundingText(beforeLength, afterLength);
+        if (!isCurrent())
+            return false;
+        if (!webView.onKeyboardEdit(beforeLength > 0 || afterLength > 0))
+            return true;
+        return editor.deleteSurroundingTextInCodePoints(beforeLength, afterLength);
     }
 
     @Override

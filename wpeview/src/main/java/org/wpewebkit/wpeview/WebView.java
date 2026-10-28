@@ -2114,7 +2114,7 @@ public class WebView extends FrameLayout {
         outAttrs.inputType = inputTypeForPurpose(purpose, hints);
         outAttrs.imeOptions = imeOptionsForPurpose(purpose, hints);
         outAttrs.actionLabel = null;
-        return new WPEInputConnection(this, /* fullEditor */ true, imContext);
+        return new WPEInputConnection(this, /* fullEditor */ true);
     }
 
     @Override
