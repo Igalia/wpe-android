@@ -2114,6 +2114,12 @@ public class WebView extends FrameLayout {
         outAttrs.inputType = inputTypeForPurpose(purpose, hints);
         outAttrs.imeOptions = imeOptionsForPurpose(purpose, hints);
         outAttrs.actionLabel = null;
+        // Left unknown (-1) when the text is not known, rather than an empty field.
+        if (imeEditor.isTextKnown()) {
+            outAttrs.initialSelStart = imeEditor.getSelectionStart();
+            outAttrs.initialSelEnd = imeEditor.getSelectionEnd();
+            outAttrs.setInitialSurroundingText(imeEditor.getText());
+        }
         return new WPEInputConnection(this, /* fullEditor */ true);
     }
 
