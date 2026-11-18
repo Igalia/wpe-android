@@ -60,36 +60,45 @@ public:
             JNI::NativeMethod<void(jlong, jboolean)>(
                 "nativeSetAudiblePlaybackRequiresPageVisibility", nativeSetAudiblePlaybackRequiresPageVisibility),
             JNI::NativeMethod<jboolean(jlong)>("nativeGetZoomTextOnly", nativeGetZoomTextOnly),
-            JNI::NativeMethod<void(jlong, jboolean)>("nativeSetZoomTextOnly", nativeSetZoomTextOnly));
+            JNI::NativeMethod<void(jlong, jboolean)>("nativeSetZoomTextOnly", nativeSetZoomTextOnly),
+            JNI::NativeMethod<jboolean(jlong)>(
+                "nativeGetMockCaptureDevicesEnabled", nativeGetMockCaptureDevicesEnabled),
+            JNI::NativeMethod<void(jlong, jboolean)>(
+                "nativeSetMockCaptureDevicesEnabled", nativeSetMockCaptureDevicesEnabled));
     }
 
 private:
-    // WPEView does not show the notifications of service workers yet: WebKit would send them to a notification service
-    // of desktop systems, which Android does not have, and resolve the page's promise as if they showed. Without the
-    // feature, pages find registration.showNotification() missing, as it is, and those that check for it can show
-    // their notifications with new Notification() instead.
     static jlong nativeInit(JNIEnv*, jobject)
     {
         auto* settings = webkit_settings_new();
-        if (WebKitFeature* feature = notificationEvent())
-            webkit_settings_set_feature_enabled(settings, feature, FALSE);
+
+        // WPEView does not show the notifications of service workers yet: WebKit would send them to a notification
+        // service of desktop systems, which Android does not have, and resolve the page's promise as if they showed.
+        // Without the feature, pages find registration.showNotification() missing, as it is, and those that check
+        // for it can show their notifications with new Notification() instead.
+        static WebKitFeature* const notificationEvent = findFeature("NotificationEvent");
+        if (notificationEvent)
+            webkit_settings_set_feature_enabled(settings, notificationEvent, FALSE);
+
+        // WebKit captures the screen through a desktop portal, which Android does not have: pages find
+        // getDisplayMedia() missing, as it is, rather than one that can only refuse.
+        static WebKitFeature* const screenCapture = findFeature("ScreenCapture");
+        if (screenCapture)
+            webkit_settings_set_feature_enabled(settings, screenCapture, FALSE);
+
         return reinterpret_cast<jlong>(settings);
     }
 
-    // The WebKit preference for ServiceWorkerRegistration.showNotification() and the notification events of service
-    // workers.
-    static WebKitFeature* notificationEvent()
+    // A WebKit preference, kept for the life of the process, or null if WebKit has none of that name.
+    static WebKitFeature* findFeature(const char* name)
     {
-        static WebKitFeature* const feature = [] {
-            g_autoptr(WebKitFeatureList) features = webkit_settings_get_all_features();
-            WebKitFeature* found = webkit_feature_list_find(features, "NotificationEvent");
-            if (!found) {
-                Logging::logError("WebKitSettings: WebKit has no NotificationEvent feature");
-                return static_cast<WebKitFeature*>(nullptr);
-            }
-            return webkit_feature_ref(found);
-        }();
-        return feature;
+        g_autoptr(WebKitFeatureList) features = webkit_settings_get_all_features();
+        WebKitFeature* found = webkit_feature_list_find(features, name);
+        if (!found) {
+            Logging::logError("WebKitSettings: WebKit has no %s feature", name);
+            return nullptr;
+        }
+        return webkit_feature_ref(found);
     }
 
     static void nativeDestroy(JNIEnv*, jobject, jlong settingsPtr)
@@ -128,6 +137,8 @@ private:
     DEFINE_BOOL_SETTER_GETTER(DisableWebSecurity, disable_web_security)
     DEFINE_BOOL_SETTER_GETTER(ZoomTextOnly, zoom_text_only)
     DEFINE_BOOL_SETTER_GETTER(LoginFormAutofillEnabled, enable_login_form_autofill)
+    // WebKit's own cameras and microphones, which draw a test picture and sound, for tests on devices without any.
+    DEFINE_BOOL_SETTER_GETTER(MockCaptureDevicesEnabled, enable_mock_capture_devices)
 
 #undef DEFINE_BOOL_SETTER_GETTER
     // NOLINTEND(cppcoreguidelines-macro-usage)
@@ -136,15 +147,7 @@ private:
     // audible media of a hidden page, resumes it when the page is shown, and does not let a hidden page start it.
     static WebKitFeature* requiresPageVisibilityToPlayAudio()
     {
-        static WebKitFeature* const feature = [] {
-            g_autoptr(WebKitFeatureList) features = webkit_settings_get_all_features();
-            WebKitFeature* found = webkit_feature_list_find(features, "RequiresPageVisibilityToPlayAudio");
-            if (!found) {
-                Logging::logError("WebKitSettings: WebKit has no RequiresPageVisibilityToPlayAudio feature");
-                return static_cast<WebKitFeature*>(nullptr);
-            }
-            return webkit_feature_ref(found);
-        }();
+        static WebKitFeature* const feature = findFeature("RequiresPageVisibilityToPlayAudio");
         return feature;
     }
 

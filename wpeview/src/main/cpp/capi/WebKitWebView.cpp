@@ -606,14 +606,30 @@ static const JNIWebKitWebViewCache& getJNIWebKitWebViewCache()
 // The PERMISSION_* flags of WebKitWebView.java, for the kinds of permission that WPEView passes to the app.
 static constexpr jint permissionLocation = 1;
 static constexpr jint permissionNotifications = 1 << 1;
+static constexpr jint permissionVideoCapture = 1 << 2;
+static constexpr jint permissionAudioCapture = 1 << 3;
 
-// What a permission request asks for, or 0 for the kinds that WPEView does not pass to the app yet.
+// What a permission request asks for, or 0 for the kinds that WPEView does not pass to the app yet, which WebKit then
+// denies. A request of getDisplayMedia() is one of those: Android has no screen capture for WebKit, whose grant would
+// go to a desktop portal that Android does not have. WebKit asks for the camera and the microphone of a getUserMedia()
+// call in one request.
 static jint permissionResources(WebKitPermissionRequest* request)
 {
     if (WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(request))
         return permissionLocation;
     if (WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request))
         return permissionNotifications;
+    if (WEBKIT_IS_USER_MEDIA_PERMISSION_REQUEST(request)) {
+        auto* userMedia = WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request);
+        if (webkit_user_media_permission_is_for_display_device(userMedia))
+            return 0;
+        jint resources = 0;
+        if (webkit_user_media_permission_is_for_video_device(userMedia))
+            resources |= permissionVideoCapture;
+        if (webkit_user_media_permission_is_for_audio_device(userMedia))
+            resources |= permissionAudioCapture;
+        return resources;
+    }
     return 0;
 }
 
@@ -625,6 +641,10 @@ static jint permissionResourceForQuery(const char* name)
         return permissionLocation;
     if (!g_strcmp0(name, "notifications"))
         return permissionNotifications;
+    if (!g_strcmp0(name, "camera"))
+        return permissionVideoCapture;
+    if (!g_strcmp0(name, "microphone"))
+        return permissionAudioCapture;
     return 0;
 }
 
