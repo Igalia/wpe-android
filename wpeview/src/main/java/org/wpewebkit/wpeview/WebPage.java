@@ -18,7 +18,9 @@
 
 package org.wpewebkit.wpeview;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.hardware.display.DisplayManager;
@@ -1510,7 +1512,37 @@ public final class WebPage {
             names.add(WPEPermissionRequest.RESOURCE_LOCATION);
         if ((resources & WebKitWebView.PERMISSION_NOTIFICATIONS) != 0)
             names.add(WPEPermissionRequest.RESOURCE_NOTIFICATIONS);
+        if ((resources & WebKitWebView.PERMISSION_VIDEO_CAPTURE) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_VIDEO_CAPTURE);
+        if ((resources & WebKitWebView.PERMISSION_AUDIO_CAPTURE) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_AUDIO_CAPTURE);
         return names.toArray(new String[0]);
+    }
+
+    // The Android permissions without which the PERMISSION_* flags of WebKitWebView cannot be granted.
+    static @NonNull String[] androidPermissions(int resources) {
+        ArrayList<String> names = new ArrayList<>();
+        if ((resources & WebKitWebView.PERMISSION_VIDEO_CAPTURE) != 0)
+            names.add(Manifest.permission.CAMERA);
+        if ((resources & WebKitWebView.PERMISSION_AUDIO_CAPTURE) != 0)
+            names.add(Manifest.permission.RECORD_AUDIO);
+        return names.toArray(new String[0]);
+    }
+
+    // Whether the app lacks an Android permission that the request needs, so that it cannot be granted. Pages that
+    // capture from WebKit's mock devices, in WPEView's tests, need none. Not private: called from the
+    // PermissionRequest inner class (avoids a synthetic accessor).
+    boolean lacksAndroidPermission(int resources) {
+        if (settings.getMockCaptureDevicesEnabled())
+            return false;
+        Context appContext = context.getApplicationContext();
+        for (String permission : androidPermissions(resources)) {
+            if (appContext.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                Log.w(LOGTAG, "A permission request of a page is refused: the app does not hold " + permission);
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1556,6 +1588,11 @@ public final class WebPage {
         }
 
         @Override
+        public @NonNull String[] getAndroidPermissions() {
+            return androidPermissions(resources);
+        }
+
+        @Override
         public void grant() {
             answer(true);
         }
@@ -1584,7 +1621,7 @@ public final class WebPage {
             if (runOnMainThread(() -> answer(allow)) || ended || destroyed)
                 return;
             end();
-            webKitWebView.permissionRequestAnswer(requestId, allow);
+            webKitWebView.permissionRequestAnswer(requestId, allow && !lacksAndroidPermission(resources));
         }
     }
 

@@ -80,6 +80,12 @@ public final class WebKitSettings {
     public boolean getZoomTextOnly() { return nativeGetZoomTextOnly(mNativePtr); }
     public void setZoomTextOnly(boolean zoomTextOnly) { nativeSetZoomTextOnly(mNativePtr, zoomTextOnly); }
 
+    // Whether pages capture from WebKit's mock cameras and microphones instead of the device's, for tests.
+    public boolean getMockCaptureDevicesEnabled() { return nativeGetMockCaptureDevicesEnabled(mNativePtr); }
+    public void setMockCaptureDevicesEnabled(boolean enabled) {
+        nativeSetMockCaptureDevicesEnabled(mNativePtr, enabled);
+    }
+
     private native long nativeInit();
     private native void nativeDestroy(long nativePtr);
     private native String nativeGetUserAgentString(long nativePtr);
@@ -100,4 +106,6 @@ public final class WebKitSettings {
     private native void nativeSetAudiblePlaybackRequiresPageVisibility(long nativePtr, boolean requires);
     private native boolean nativeGetZoomTextOnly(long nativePtr);
     private native void nativeSetZoomTextOnly(long nativePtr, boolean zoomTextOnly);
+    private native boolean nativeGetMockCaptureDevicesEnabled(long nativePtr);
+    private native void nativeSetMockCaptureDevicesEnabled(long nativePtr, boolean enabled);
 }
