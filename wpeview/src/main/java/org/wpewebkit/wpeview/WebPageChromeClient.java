@@ -97,6 +97,14 @@ public class WebPageChromeClient {
     public void onFaviconChanged(@NonNull WebPage page) {}
 
     /**
+     * Tells the app what the page captures from the camera and the microphone, as {@link
+     * WebPage#getCameraCaptureState()} and {@link WebPage#getMicrophoneCaptureState()} return it, as {@link
+     * WebChromeClient#onCaptureStateChanged}.
+     */
+    public void onCaptureStateChanged(@NonNull WebPage page, @WebPage.CaptureState int camera,
+                                      @WebPage.CaptureState int microphone) {}
+
+    /**
      * Tells the app of a JavaScript {@code alert()}. Return {@code true} to take over the dialog, and call
      * {@link WPEJsResult#confirm()} when done; return {@code false} for the built-in dialog, or the answer for a page
      * that is not shown.

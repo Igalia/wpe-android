@@ -430,6 +430,39 @@ public class WebViewDestroyInCallbackTest {
         assertDestroyedAndTheAppGoesOn();
     }
 
+    /**
+     * WebKit tells of the camera and the microphone one after the other, on the same web view. The page captures from
+     * WebKit's mock devices, and asks about both kinds first.
+     */
+    @Test
+    public void testDestroyInOnCaptureStateChanged() throws Exception {
+        String url =
+            setPage("/capture.html", "<title>Capture</title><script>"
+                                         + "navigator.mediaDevices.getUserMedia({video: true, audio: true});</script>");
+        onWebView(view -> {
+            view.getSettings().setMockCaptureDevicesEnabled(true);
+            view.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public boolean onQueryPermissionState(@NonNull WebView view, @NonNull WPEPermissionStateQuery query) {
+                    query.answer(WPEPermissionStateQuery.STATE_PROMPT);
+                    return true;
+                }
+
+                @Override
+                public void onPermissionRequest(@NonNull WebView view, @NonNull WPEPermissionRequest request) {
+                    request.grant();
+                }
+
+                @Override
+                public void onCaptureStateChanged(@NonNull WebView view, int camera, int microphone) {
+                    destroy(view);
+                }
+            });
+            view.loadUrl(url);
+        });
+        assertDestroyedAndTheAppGoesOn();
+    }
+
     // Loads a page that asks for the location, and keeps its request unanswered, with a client that destroys the
     // WebView when the request ends.
     private void loadAPageThatAsksAndDestroyWhenItsRequestEnds() throws Exception {

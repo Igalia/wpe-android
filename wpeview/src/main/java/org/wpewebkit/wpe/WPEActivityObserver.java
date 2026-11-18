@@ -38,6 +38,35 @@ public class WPEActivityObserver implements Application.ActivityLifecycleCallbac
     // one to start that has not stopped yet.
     private static final ArrayList<Activity> startedActivities = new ArrayList<>();
 
+    /** Hears when the app comes to the foreground, as one of its activities starts, or leaves it, as the last stops. */
+    public interface ForegroundListener {
+        void onForegroundChanged(boolean inForeground);
+    }
+
+    private static final ArrayList<ForegroundListener> foregroundListeners = new ArrayList<>();
+    // Whether an activity of the app is started, or one that stopped to be made again for a configuration change will
+    // start soon: the app stays in the foreground meanwhile.
+    private static boolean inForeground;
+
+    /** Whether an activity of the app is started, so that Android lets it use the camera. */
+    @UiThread
+    public static boolean isInForeground() {
+        return inForeground;
+    }
+
+    @UiThread
+    public static void addForegroundListener(@NonNull ForegroundListener listener) {
+        foregroundListeners.add(listener);
+    }
+
+    private static void setInForeground(boolean value) {
+        if (inForeground == value)
+            return;
+        inForeground = value;
+        for (ForegroundListener listener : new ArrayList<>(foregroundListeners))
+            listener.onForegroundChanged(value);
+    }
+
     // The activity that WebKit uses as the current one, for example to start WebXR sessions, or null if no activity is
     // started. Package-private: read by the tests.
     @UiThread
@@ -59,6 +88,7 @@ public class WPEActivityObserver implements Application.ActivityLifecycleCallbac
         setCurrentActivity(a);
         if (appWasAway)
             WPERuntime.getInstance().auxiliaryProcesses.onAppBackInFront();
+        setInForeground(true);
     }
 
     @Override
@@ -81,8 +111,10 @@ public class WPEActivityObserver implements Application.ActivityLifecycleCallbac
             setCurrentActivity(getCurrentActivity());
         // The app leaves the front when its last started activity stops. An activity that is recreated for a new
         // configuration starts again at once.
-        if (wasStarted && startedActivities.isEmpty() && !a.isChangingConfigurations())
+        if (wasStarted && startedActivities.isEmpty() && !a.isChangingConfigurations()) {
             WPERuntime.getInstance().auxiliaryProcesses.onAppLeftFront(a.isFinishing());
+            setInForeground(false);
+        }
     }
 
     @Override
