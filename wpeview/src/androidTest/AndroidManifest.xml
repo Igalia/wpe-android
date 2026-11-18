@@ -7,6 +7,8 @@
     <!-- For WebContextLocationTest, which grants them to read Android's location. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- For WebViewMicrophoneTest, which grants it to record from the device's microphone. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application>
         <activity android:name="org.wpewebkit.wpeview.WebViewTestActivity"

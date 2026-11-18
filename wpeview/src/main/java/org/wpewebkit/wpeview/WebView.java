@@ -883,6 +883,62 @@ public class WebView extends FrameLayout {
      */
     public boolean isWebProcessResponsive() { return page == null || page.isWebProcessResponsive(); }
 
+    /**
+     * What the page captures from the camera for {@code navigator.mediaDevices.getUserMedia()}: nothing, active, or
+     * muted while its capture is paused ({@link #setCameraMuted}), so that the app can show which page uses the camera.
+     * A capture that ends reads active until it has run for 3 seconds, so that a short one still shows. It is none once
+     * the web process of the page ends, after {@link #destroy()}, and while the view shows no page.
+     * {@link WebChromeClient#onCaptureStateChanged} tells when it changes.
+     */
+    public @WebPage.CaptureState int getCameraCaptureState() {
+        return page != null ? page.getCameraCaptureState() : WebPage.CAPTURE_STATE_NONE;
+    }
+
+    /** What the page captures from the microphone, as {@link #getCameraCaptureState()} for the camera. */
+    public @WebPage.CaptureState int getMicrophoneCaptureState() {
+        return page != null ? page.getMicrophoneCaptureState() : WebPage.CAPTURE_STATE_NONE;
+    }
+
+    /**
+     * Pauses or resumes the capture of the page from the camera, for example for a tab that is not shown. A pause stops
+     * the camera, while the page keeps its tracks, which tell it they are muted, and resuming starts the camera again.
+     * The pause belongs to the page ({@link WebPage#setCameraMuted}) and holds for what it captures later, also when it
+     * asks again, until it is lifted: when the app grants the page something meanwhile, or mutes or unmutes its sound,
+     * WebKit resumes the capture, and WPEView pauses it again as soon as WebKit tells. WPEView also pauses the capture
+     * of every page while the app has no started activity, and resumes it when one starts, as Android would otherwise
+     * cut the camera and silence the microphone a few seconds later without the page knowing. After {@link #destroy()},
+     * and while the view shows no page, this does nothing.
+     */
+    public void setCameraMuted(boolean muted) {
+        WebPage target = pageFor("setCameraMuted");
+        if (target != null)
+            target.setCameraMuted(muted);
+    }
+
+    /** Whether the app paused the camera of the page ({@link #setCameraMuted}). False while the view shows no page. */
+    public boolean isCameraMuted() { return page != null && page.isCameraMuted(); }
+
+    /** Pauses or resumes the capture of the page from the microphone, as {@link #setCameraMuted} for the camera. */
+    public void setMicrophoneMuted(boolean muted) {
+        WebPage target = pageFor("setMicrophoneMuted");
+        if (target != null)
+            target.setMicrophoneMuted(muted);
+    }
+
+    /** Whether the app paused the microphone of the page ({@link #setMicrophoneMuted}). */
+    public boolean isMicrophoneMuted() { return page != null && page.isMicrophoneMuted(); }
+
+    /**
+     * Ends the capture of the page from the camera and the microphone, for example when the user stops it from a sign
+     * that shows it. The page's tracks end, and WebKit forgets what the page was granted, so that the page asks again
+     * if it wants to capture. After {@link #destroy()}, and while the view shows no page, this does nothing.
+     */
+    public void stopCapture() {
+        WebPage target = pageFor("stopCapture");
+        if (target != null)
+            target.stopCapture();
+    }
+
     public void loadUrl(@NonNull String url) {
         WebPage target = pageFor("loadUrl");
         if (target != null)
@@ -1419,6 +1475,13 @@ public class WebView extends FrameLayout {
             WebView target = target();
             if (target != null)
                 target.chromeClient.onFaviconChanged(target);
+        }
+
+        @Override
+        public void onCaptureStateChanged(@NonNull WebPage source, int camera, int microphone) {
+            WebView target = target();
+            if (target != null)
+                target.chromeClient.onCaptureStateChanged(target, camera, microphone);
         }
 
         @Override
