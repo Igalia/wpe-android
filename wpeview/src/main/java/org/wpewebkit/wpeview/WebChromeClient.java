@@ -89,6 +89,15 @@ public class WebChromeClient {
     public void onInputFieldChanged(@NonNull WebView view, int inputType) {}
 
     /**
+     * Tells the app what the page captures from the camera and the microphone, as {@link
+     * WebView#getCameraCaptureState()} and {@link WebView#getMicrophoneCaptureState()} return it, for example to show
+     * which tab uses the camera and offer to stop it. A capture that ends is told once it has run for 3 seconds, so
+     * that a short one still shows.
+     */
+    public void onCaptureStateChanged(@NonNull WebView view, @WebPage.CaptureState int camera,
+                                      @WebPage.CaptureState int microphone) {}
+
+    /**
      * Tells the app that an element of the page went fullscreen, as a video does with its fullscreen button, or any
      * element with {@code element.requestFullscreen()}. The element now fills the {@link WebView}, which draws the page
      * itself, so there is no other view to show: the app gives the WebView the whole screen where it is, for example
