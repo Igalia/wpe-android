@@ -1540,6 +1540,29 @@ public final class WebPage {
             if (!destroyed)
                 chromeClient.onFaviconChanged(WebPage.this);
         }
+
+        @Override
+        public void onShowContextMenu(@Nullable String linkUri, @Nullable String linkText, @Nullable String linkTitle,
+                                      @Nullable String imageUri, @Nullable String mediaUri, boolean editable,
+                                      boolean selection, float x, float y) {
+            showContextMenu(new WebPageChromeClient.ContextMenuParams(linkUri, linkText, linkTitle, imageUri, mediaUri,
+                                                                      editable, selection, x, y));
+        }
+    }
+
+    // A long press in the view that shows the page asks for its context menu. The point of the params is in the logical
+    // pixels of WebKit, and the app gets it in the pixels of the view. Nothing comes when the page left its view
+    // meanwhile, nor while it waits for a chrome client. The long press vibrates, and takes the touch from the page,
+    // only when the app opens a menu, so that a page can have buttons to hold, as to record a voice message.
+    // Package-private: called from the PageListener inner class (avoids a synthetic accessor).
+    void showContextMenu(@NonNull WebPageChromeClient.ContextMenuParams params) {
+        WebView shownBy = view;
+        if (destroyed || shownBy == null || awaitsChromeClient)
+            return;
+        if (!chromeClient.onShowContextMenu(this, params.scaledBy(shownBy.getPageScale())))
+            return;
+        shownBy.performLongPressFeedback();
+        webKitWebView.contextMenuOpened();
     }
 
     // WebKit closed a notification. The chrome client hears of it once WebKit returns, as WebKit may close it while it

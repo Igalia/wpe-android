@@ -576,6 +576,58 @@ public class WebViewImeTest {
     }
 
     /**
+     * The app's context menu takes the touch of a long press over, so WebKit gets no more of it. The next tap, whose
+     * touch start the page cancels, still brings the keyboard. The field fills the top half of the page.
+     */
+    @Test
+    public void testCancelledTapAfterALongPressBringsTheKeyboard() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = webViewActivityTestRule.getScenario();
+        scenario.moveToState(Lifecycle.State.RESUMED);
+        KeyboardViews views = new KeyboardViews();
+        try {
+            loadInKeyboardViews(scenario, views,
+                                "<input id='field' style='display: block; width: 100%; height: 50vh; border: 0'>"
+                                    + "<script>var cancels = false, starts = 0;"
+                                    + " document.addEventListener('touchstart', event => { if (!cancels) return;"
+                                    + " starts++; event.preventDefault(); }, {passive: false})</script>");
+            WebView view = views.webView;
+            CountDownLatch menu = new CountDownLatch(1);
+            AtomicLong downTime = new AtomicLong();
+            scenario.onActivity(activity -> {
+                view.setWebChromeClient(new WebChromeClient() {
+                    @Override
+                    public boolean onShowContextMenu(@NonNull WebView source, @NonNull ContextMenuParams params) {
+                        menu.countDown();
+                        return true;
+                    }
+                });
+                downTime.set(Math.max(SystemClock.uptimeMillis(), lastEventTime + 50));
+                sendTouch(view, downTime.get(), 0, MotionEvent.ACTION_DOWN, new int[] {0},
+                          new float[] {view.getWidth() / 2f}, view.getHeight() * 0.75f);
+            });
+            assertTrue("The long press gave no context menu", menu.await(10, TimeUnit.SECONDS));
+            scenario.onActivity(activity -> {
+                long held = SystemClock.uptimeMillis() - downTime.get();
+                sendTouch(view, downTime.get(), held, MotionEvent.ACTION_MOVE, new int[] {0},
+                          new float[] {view.getWidth() / 2f}, view.getHeight() * 0.7f);
+                sendTouch(view, downTime.get(), held + 16, MotionEvent.ACTION_UP, new int[] {0},
+                          new float[] {view.getWidth() / 2f}, view.getHeight() * 0.7f);
+            });
+
+            focusFieldWithScript(view);
+            waitForPage(scenario, view, "cancels = true");
+            assertEquals("The field that a script focused got the keyboard", 0, views.keyboardRequests.get());
+            scenario.onActivity(activity -> tapAt(view, 0.25f));
+            WebPageTestHelper.waitFor("The tap that the page cancelled did not bring the keyboard",
+                                      () -> views.keyboardRequests.get() > 0);
+            waitForPage(scenario, view, "starts === 1");
+            assertEquals("The tap brought the keyboard more than once", 1, views.keyboardRequests.get());
+        } finally {
+            destroyKeyboardViews(scenario, views);
+        }
+    }
+
+    /**
      * A page that cancels the touch moves, as a map does, still gets clicks from taps: a tap away from the field that
      * a script focused brings no keyboard. The field fills the top half of the page.
      */
