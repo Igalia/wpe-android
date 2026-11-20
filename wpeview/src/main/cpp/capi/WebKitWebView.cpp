@@ -19,6 +19,7 @@
 #include "JNI/JNI.h"
 #include "JNIMappings.h"
 #include "Logging.h"
+#include "WPEGestureControllerAndroid.h"
 #include "WPEViewAndroid.h"
 #include "WebKitDownloadBridge.h"
 #include "WebKitImageBitmap.h"
@@ -386,6 +387,9 @@ public:
         , m_onPageIconsChanged(getMethod<void()>("onPageIconsChanged"))
         , m_onFocusedLoginFormChanged(getMethod<LoginFormCallback>("onFocusedLoginFormChanged"))
         , m_onLoginFormSubmitted(getMethod<LoginFormCallback>("onLoginFormSubmitted"))
+        , m_onShowContextMenu(
+              getMethod<void(jstring, jstring, jstring, jstring, jstring, jboolean, jboolean, jfloat, jfloat)>(
+                  "onShowContextMenu"))
     {
         registerNativeMethods(JNI::NativeMethod<jlong(jlong, jlong, jlong, jlong, jlong)>("nativeInit", nativeInit),
             JNI::NativeMethod<jlong(jlong, jlong)>("nativeInitRelated", nativeInitRelated),
@@ -445,7 +449,8 @@ public:
             JNI::NativeMethod<JNIBitmap(jlong, jint)>("nativeGetPageIcon", nativeGetPageIcon),
             JNI::NativeMethod<void(jlong, jlong, jlongArray, jstringArray)>(
                 "nativeAutofillLoginForm", nativeAutofillLoginForm),
-            JNI::NativeMethod<jbyteArray(jlong)>("nativeGetCertificate", nativeGetCertificate));
+            JNI::NativeMethod<jbyteArray(jlong)>("nativeGetCertificate", nativeGetCertificate),
+            JNI::NativeMethod<void(jlong)>("nativeContextMenuOpened", nativeContextMenuOpened));
     }
 
     const JNI::Method<void()> m_onClose;
@@ -483,6 +488,8 @@ public:
     const JNI::Method<void()> m_onPageIconsChanged;
     const JNI::Method<LoginFormCallback> m_onFocusedLoginFormChanged;
     const JNI::Method<LoginFormCallback> m_onLoginFormSubmitted;
+    const JNI::Method<void(jstring, jstring, jstring, jstring, jstring, jboolean, jboolean, jfloat, jfloat)>
+        m_onShowContextMenu;
 
 private:
     static void onClose(WebKitWebView*, WebKitWebViewBridge* bridge);
@@ -544,6 +551,8 @@ private:
     static void onNotificationClosed(WebKitNotification* notification, WebKitWebViewBridge* bridge);
     static void endDocumentNotifications(WebKitWebViewBridge* bridge);
     static void dropNotifications(WebKitWebViewBridge* bridge);
+    static gboolean onContextMenu(
+        WebKitWebView* webView, WebKitContextMenu* menu, WebKitHitTestResult* hitTest, WebKitWebViewBridge* bridge);
     static void onEvalJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData);
     static void onCallAsyncJavascriptFunctionReady(GObject* object, GAsyncResult* result, gpointer userData);
     static void onCaptureSnapshotReady(GObject* object, GAsyncResult* result, gpointer userData);
@@ -618,6 +627,7 @@ private:
         JNIEnv*, jobject, jlong nativePtr, jlong focusedFieldId, jlongArray fieldIds, jstringArray values);
     static JNIBitmap nativeGetPageIcon(JNIEnv* env, jobject, jlong nativePtr, jint size);
     static jbyteArray nativeGetCertificate(JNIEnv* env, jobject, jlong nativePtr);
+    static void nativeContextMenuOpened(JNIEnv*, jobject, jlong nativePtr);
 };
 
 static const JNIWebKitWebViewCache& getJNIWebKitWebViewCache()
@@ -2133,6 +2143,45 @@ static void commitJavascriptResult(const JNI::GlobalRef<JNIWebKitWebViewEvalCall
     getJNIWebKitWebViewEvalCallbackHolderCache().onResult(holder.get(), static_cast<jstring>(resultStr));
 }
 
+// The gesture controller of the view, which finds the long presses, or null for a view with another one.
+static WPEGestureControllerAndroid* gestureControllerOf(WebKitWebView* webView)
+{
+    auto* controller = wpe_view_get_gesture_controller(webkit_web_view_get_wpe_view(webView));
+    return controller && WPE_IS_GESTURE_CONTROLLER_ANDROID(controller) ? WPE_GESTURE_CONTROLLER_ANDROID(controller)
+                                                                       : nullptr;
+}
+
+// WebKit asks for the context menu of the page, once a long press sent its contextmenu event. WPE shows no menu of its
+// own: the app gets the hit test as plain data, and shows its own menu, or nothing. WebKit's own items are not passed
+// on, and the handler returns FALSE, so that WebKit binds no actions to them. When the page cancelled the contextmenu
+// event, WebKit still asks, with no items and the hit test of the menu before: nothing is passed on then. A menu that
+// no long press asked for, as one for a right click of a mouse, is not passed on yet.
+gboolean JNIWebKitWebViewCache::onContextMenu(
+    WebKitWebView* webView, WebKitContextMenu* menu, WebKitHitTestResult* hitTest, WebKitWebViewBridge* bridge)
+{
+    bool pageCancelled = webkit_context_menu_get_n_items(menu) == 0;
+    auto* gestureController = gestureControllerOf(webView);
+    double x = 0;
+    double y = 0;
+    if (!gestureController || !wpe_gesture_controller_android_take_long_press(gestureController, &x, &y)
+        || pageCancelled)
+        return FALSE;
+
+    auto jLinkUri = JNI::String(webkit_hit_test_result_get_link_uri(hitTest));
+    auto jLinkText = JNI::String(webkit_hit_test_result_get_link_label(hitTest));
+    auto jLinkTitle = JNI::String(webkit_hit_test_result_get_link_title(hitTest));
+    auto jImageUri = JNI::String(webkit_hit_test_result_get_image_uri(hitTest));
+    auto jMediaUri = JNI::String(webkit_hit_test_result_get_media_uri(hitTest));
+    // Java tells the app once WebKit returns, and the app may destroy the WebView then.
+    if (!getJNIWebKitWebViewCache().m_onShowContextMenu.invoke(bridge->m_javaRef.get(), static_cast<jstring>(jLinkUri),
+            static_cast<jstring>(jLinkText), static_cast<jstring>(jLinkTitle), static_cast<jstring>(jImageUri),
+            static_cast<jstring>(jMediaUri), webkit_hit_test_result_context_is_editable(hitTest) ? JNI_TRUE : JNI_FALSE,
+            webkit_hit_test_result_context_is_selection(hitTest) ? JNI_TRUE : JNI_FALSE, static_cast<jfloat>(x),
+            static_cast<jfloat>(y)))
+        Logging::logError("cannot deliver WebKitWebView onShowContextMenu callback");
+    return FALSE;
+}
+
 void JNIWebKitWebViewCache::onEvalJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData)
 {
     std::unique_ptr<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>> holder(
@@ -2221,6 +2270,7 @@ WebKitWebViewBridge* JNIWebKitWebViewCache::createBridge(JNIEnv* env, jobject jn
         g_signal_connect(webView, "notify::page-icons", G_CALLBACK(onPageIconsChanged), bridge),
         g_signal_connect(webView, "notify::focused-login-form", G_CALLBACK(onFocusedLoginFormChanged), bridge),
         g_signal_connect(webView, "login-form-submitted", G_CALLBACK(onLoginFormSubmitted), bridge),
+        g_signal_connect(webView, "context-menu", G_CALLBACK(onContextMenu), bridge),
     };
     bridge->m_backForwardListChangedId = g_signal_connect(
         webkit_web_view_get_back_forward_list(webView), "changed", G_CALLBACK(onBackForwardListChanged), bridge);
@@ -2650,6 +2700,14 @@ jbyteArray JNIWebKitWebViewCache::nativeGetCertificate(JNIEnv* env, jobject, jlo
     if (array)
         env->SetByteArrayRegion(array, 0, size, reinterpret_cast<const jbyte*>(certificate.data()));
     return array;
+}
+
+// The app opened its menu for the long press that onContextMenu passed on last: the page gets no more of its touch.
+void JNIWebKitWebViewCache::nativeContextMenuOpened(JNIEnv*, jobject, jlong nativePtr)
+{
+    auto* gestureController = gestureControllerOf(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+    if (gestureController)
+        wpe_gesture_controller_android_take_touch_of_long_press(gestureController);
 }
 
 // WebKit's session state of the view, which holds its Back/Forward list, serialized. Returns null, with Java's

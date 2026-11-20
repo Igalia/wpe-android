@@ -561,6 +561,14 @@ public final class WebKitWebView {
         void onFocusedLoginFormChanged(@Nullable LoginForm form);
         /** The page is about to submit a login form, with the values it submits. */
         void onLoginFormSubmitted(@NonNull LoginForm form);
+        /**
+         * Asks for the context menu of what a long press was on, once WebKit returns, on the main thread. The point
+         * is in logical pixels. It does not come when the page cancelled its contextmenu event. The touch goes on for
+         * the page, unless {@link #contextMenuOpened} is called.
+         */
+        void onShowContextMenu(@Nullable String linkUri, @Nullable String linkText, @Nullable String linkTitle,
+                               @Nullable String imageUri, @Nullable String mediaUri, boolean editable,
+                               boolean selection, float x, float y);
     }
 
     private @Nullable Listener listener;
@@ -959,6 +967,28 @@ public final class WebKitWebView {
     /** The DER encoded certificate of the page that committed last in the main frame, or null when it has none. */
     public @Nullable byte[] getCertificate() { return mNativePtr != 0 ? nativeGetCertificate(mNativePtr) : null; }
 
+    // WebKit asks while it handles a message of the web process: the app hears of it once WebKit returns.
+    @Keep
+    private void onShowContextMenu(@Nullable String linkUri, @Nullable String linkText, @Nullable String linkTitle,
+                                   @Nullable String imageUri, @Nullable String mediaUri, boolean editable,
+                                   boolean selection, float x, float y) {
+        Listener currentListener = listener;
+        if (currentListener != null)
+            MainLooperDispatcher.postLater(()
+                                               -> currentListener.onShowContextMenu(linkUri, linkText, linkTitle,
+                                                                                    imageUri, mediaUri, editable,
+                                                                                    selection, x, y));
+    }
+
+    /**
+     * A menu opened for the long press of the last {@link Listener#onShowContextMenu}, and takes its touch over: the
+     * page gets a touch cancel, and nothing more of the touch, unless the finger was lifted already.
+     */
+    public void contextMenuOpened() {
+        if (mNativePtr != 0)
+            nativeContextMenuOpened(mNativePtr);
+    }
+
     /** Tells the page that the user tapped a notification, unless it is closed. */
     public void notificationClick(long notificationId) {
         if (mNativePtr != 0)
@@ -1098,4 +1128,5 @@ public final class WebKitWebView {
     private native void nativeAutofillLoginForm(long nativePtr, long focusedFieldId, @NonNull long[] fieldIds,
                                                 @NonNull String[] values);
     private native @Nullable byte[] nativeGetCertificate(long nativePtr);
+    private native void nativeContextMenuOpened(long nativePtr);
 }
