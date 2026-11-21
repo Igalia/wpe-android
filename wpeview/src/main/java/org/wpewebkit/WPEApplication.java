@@ -22,9 +22,15 @@ package org.wpewebkit;
 import android.app.Activity;
 import android.app.Application;
 import android.os.Bundle;
+import android.os.Environment;
+import android.os.Process;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
+
+import java.io.File;
 
 public class WPEApplication extends Application {
     static final String LOGTAG = "WPEApplication";
@@ -80,7 +86,36 @@ public class WPEApplication extends Application {
 
     public static final ProcessKind processKind = getProcessKind();
 
+    // The instrumented libWPEWebKit of PGO training (docs/pgo.md) writes its profile where LLVM_PROFILE_FILE says,
+    // which the profile runtime reads when the library is loaded; its default path does not exist on Android.
+    // Training runs opt in by creating files/pgo in the app's data directory:
+    // adb shell run-as <package> mkdir -p files/pgo
+    private static void setProfileFileForTraining() {
+        // There is no Context to ask for getFilesDir() yet: build the app's data directory for its user, whose
+        // number is the app's uid / 100000 (each user has a range of 100000 uids).
+        String packageName = getProcessName().split(":")[0];
+        String userDirectory = "user/" + Process.myUid() / 100000;
+        File directory = new File(Environment.getDataDirectory(), userDirectory + "/" + packageName + "/files/pgo");
+        if (!directory.isDirectory())
+            return;
+        try {
+            // One file per process (%p) and instrumented library (%m: the web and network processes also load
+            // libWPEWebDriver, whose profile runtime would otherwise rewrite the same file under libWPEWebKit's
+            // mapping), written continuously (%c): Android ends app processes with SIGKILL, or with _exit() on
+            // System.exit(), so the profile runtime's atexit writer never runs. The instrumented packages are built
+            // for continuous mode.
+            String path = directory.getPath() + "/wk-%p-%m%c.profraw";
+            Os.setenv("LLVM_PROFILE_FILE", path, true);
+            // The profile runtime reports its errors on stderr, which Android discards: this line is the only
+            // sign in logcat that a process will write a profile.
+            Log.i(LOGTAG, "LLVM_PROFILE_FILE=" + path);
+        } catch (ErrnoException e) {
+            Log.e(LOGTAG, "Cannot set LLVM_PROFILE_FILE", e);
+        }
+    }
+
     static {
+        setProfileFileForTraining();
         final String libraries[] = processKind.getLibraryNames();
         Log.d(LOGTAG, "Process: " + processKind.toString() + " - Libraries: " + String.join(", ", libraries));
         for (String libraryName : libraries)
