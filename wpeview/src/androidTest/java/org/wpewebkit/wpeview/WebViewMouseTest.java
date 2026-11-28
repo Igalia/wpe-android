@@ -29,6 +29,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -38,6 +39,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeFalse;
 import static org.junit.Assume.assumeTrue;
 
 /**
@@ -51,6 +53,13 @@ public class WebViewMouseTest {
         new ActivityScenarioRule<>(WebViewTestActivity.class);
 
     private final TestWebViewClient webViewClient = new TestWebViewClient();
+
+    // On the Quest, Android takes the mouse of the uinput command but gives it no pointer, and the page never sees it
+    // move.
+    @Before
+    public void setUp() {
+        assumeFalse("The mouse gets no pointer on a headset", WebViewActivityScenarioHelper.isHeadset());
+    }
 
     /**
      * A target over the whole view, which stays in place when the page scrolls, on a page that scrolls both ways. The

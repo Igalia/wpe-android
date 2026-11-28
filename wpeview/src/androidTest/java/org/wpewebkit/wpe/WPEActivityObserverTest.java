@@ -31,6 +31,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeFalse;
+import static org.wpewebkit.wpeview.WebViewActivityScenarioHelper.isHeadset;
 import static org.wpewebkit.wpeview.WebViewActivityScenarioHelper.loadHtmlSync;
 import static org.wpewebkit.wpeview.WebViewActivityScenarioHelper.shell;
 
@@ -104,10 +106,12 @@ public class WPEActivityObserverTest {
     /**
      * When the app leaves the front, the process of the page it showed keeps the priority of the app until WebKit holds
      * it again once the app is back, so that Android does not rank it below the app. Another activity of the app over
-     * the page leaves the app in front.
+     * the page leaves the app in front. On a headset, the window of the app stays in the room after Home, so the app
+     * does not leave the front.
      */
     @Test
     public void testPageShownWhenTheAppLeftKeepsThePriorityOfTheApp() throws Throwable {
+        assumeFalse("Home leaves the app in front on a headset", isHeadset());
         ActivityScenario<WebViewTestActivity> scenario = webViewActivityTestRule.getScenario();
         scenario.moveToState(Lifecycle.State.RESUMED);
         AtomicReference<Activity> activity = new AtomicReference<>();
