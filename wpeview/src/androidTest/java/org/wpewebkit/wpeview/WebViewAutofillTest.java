@@ -60,6 +60,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeFalse;
 import static org.junit.Assume.assumeTrue;
 import static org.wpewebkit.wpeview.WebPageTestHelper.TIMEOUT_SECONDS;
 import static org.wpewebkit.wpeview.WebPageTestHelper.evaluate;
@@ -265,6 +266,15 @@ public class WebViewAutofillTest {
             Thread.sleep(100);
         }
         return true;
+    }
+
+    // A headset such as the Quest shows Android's offer to save in a window of its own that a test cannot count on: it
+    // does not come up once the activity finishes, the activity gets no input focus back after it, and at times it
+    // stays under the activity, where accessibility does not find the button. The tests that tap Save skip there. The
+    // checks that Android does not offer to save still run there, but prove less: once the activity finishes they
+    // cannot fail, and in the page they may not fail while the offer stays under the activity.
+    private static void assumeSaveCanBeTapped() {
+        assumeFalse("A headset may not let a test tap Save", WebViewActivityScenarioHelper.isHeadset());
     }
 
     // Taps the account that the password service offers in Android's list, as the user picks it, if the list shows
@@ -541,6 +551,7 @@ public class WebViewAutofillTest {
     }
 
     private void assertSignInOffersToSave(String html, String submit) throws Exception {
+        assumeSaveCanBeTapped();
         WebPage page = showPage("/login", html);
         focus(page, "user");
         nextFillRequest();
@@ -601,6 +612,7 @@ public class WebViewAutofillTest {
     // As when the page refused the password, and the user types another one in the same field.
     @Test
     public void typingAgainAfterASignInOffersToSaveAgain() throws Exception {
+        assumeSaveCanBeTapped();
         WebPage page = showPage("/login", LOGIN_FORM + SENT_BY_THE_PAGE);
         focus(page, "user");
         nextFillRequest();
@@ -719,6 +731,7 @@ public class WebViewAutofillTest {
     // pages that are never offered to save count on it.
     @Test
     public void leavingTheActivityAfterTypingOffersToSave() throws Exception {
+        assumeSaveCanBeTapped();
         WebPage page = showPage("/login", LOGIN_FORM);
         // Android commits the session only once the password service answered.
         focus(page, "user");
@@ -900,6 +913,7 @@ public class WebViewAutofillTest {
     // fields found from the user name field stay, so the sign in is still offered to save.
     @Test
     public void signingUpAfterTheConfirmationFieldOffersToSave() throws Exception {
+        assumeSaveCanBeTapped();
         WebPage page = showPage("/signup", "<!doctype html><form action='/welcome' method='get'>"
                                                + "<input name=user autocomplete=username>"
                                                + "<input name=pass type=password autocomplete=new-password>"
