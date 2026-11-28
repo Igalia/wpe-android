@@ -30,6 +30,8 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.http.SslCertificate;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.AttributeSet;
 import android.util.Log;
 import android.util.SparseArray;
@@ -170,6 +172,11 @@ public class WebView extends FrameLayout {
     private long pageCancelledTapDownTime = -1;
     // Counts the pages that come and go, so that the input connection made for one page ignores the next.
     private int pageGeneration;
+    // The text that the app types in the focused field, until it ends.
+    private @Nullable WPETextInput textInput;
+    // The input type of the focused field that the chrome client last heard of.
+    private int reportedInputFieldType = EditorInfo.TYPE_NULL;
+    private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private PageSurfaceView surfaceView;
     // Gives the page the mouse over the view as a mouse, not as touches. Package-private: used by the surface inner
     // class (avoids a synthetic accessor).
@@ -496,7 +503,8 @@ public class WebView extends FrameLayout {
 
     // Takes the page out of the view, and returns it. The order matters: the page is hidden and loses the focus while
     // it still tells the view about its input method, as leaving takes the focus of its field, then it leaves the
-    // window, and its built-in dialog closes. Last, the input method lets go of the field of the page.
+    // window, and its built-in dialog closes. Last, the input method lets go of the field of the page. The app's text
+    // input ends first, while its field still has the focus.
     @Nullable
     private WebPage detachPage() {
         WebPage oldPage = page;
@@ -507,6 +515,7 @@ public class WebView extends FrameLayout {
             page = null;
             return oldPage;
         }
+        endTextInput();
         boolean inputMethodConnected = oldPage.inputFieldFocused;
         mouse.leavePage();
         // A new page starts a new Autofill session.
@@ -526,8 +535,10 @@ public class WebView extends FrameLayout {
         // The window shows the color of the view until another page joins it.
         applyBackgroundColor();
         pageGeneration++;
-        if (inputMethodConnected)
+        if (inputMethodConnected) {
             releaseInputMethod();
+            scheduleInputFieldReport();
+        }
         return oldPage;
     }
 
@@ -1486,8 +1497,11 @@ public class WebView extends FrameLayout {
 
     // The page is gone, and with it its focused field and its fullscreen element. Package-private: called by the page.
     void onPageWebProcessTerminated(boolean inputFieldFocused) {
-        if (inputFieldFocused)
+        endTextInput();
+        if (inputFieldFocused) {
             releaseInputMethod();
+            scheduleInputFieldReport();
+        }
         exitFullscreen();
     }
 
@@ -1789,6 +1803,8 @@ public class WebView extends FrameLayout {
     void onImeFieldFocused(boolean focused) {
         if (inputMethodManager == null || wpeToplevel == null)
             return;
+        endTextInput();
+        scheduleInputFieldReport();
         if (focused) {
             // restartInput refreshes EditorInfo (and re-invokes onCreateInputConnection) for the new field.
             updateImeContentType();
@@ -1832,9 +1848,10 @@ public class WebView extends FrameLayout {
     }
 
     // WebKit ended the composition (a tap in the page, for instance) and kept its text. The input method still
-    // thinks it is composing and would send the whole word again with its next key, so restart it. Package-private:
-    // called by the page.
+    // thinks it is composing and would send the whole word again with its next key, so restart it. The app's text
+    // input ends too, as its next composing text would type the words again. Package-private: called by the page.
     void onImePreeditReset() {
+        endTextInput();
         if (!isInputFieldFocused() || inputMethodManager == null)
             return;
         inputMethodManager.restartInput(this);
@@ -1842,18 +1859,99 @@ public class WebView extends FrameLayout {
 
     // The focused field changed its purpose or hints without losing focus, as a password field does when a "show
     // password" button turns it into a text field, or the focus moved to another field: WebKit tells no focus out or
-    // focus in for that. Restart the input method if the field now needs another input type or options, and show the
-    // keyboard once WebKit no longer asks to keep it down, as when the user taps the field. Package-private: called by
-    // the page.
+    // focus in for that. Restart the input method if the field now needs another input type or options, and end the
+    // app's text input, which was for the field as it was. Show the keyboard once WebKit no longer asks to keep it
+    // down, as when the user taps the field. Package-private: called by the page.
     void onImeContentTypeChanged() {
         if (!isInputFieldFocused() || inputMethodManager == null)
             return;
+        endTextInput();
+        scheduleInputFieldReport();
         if (updateImeContentType())
             inputMethodManager.restartInput(this);
         boolean keptDown = fieldKeepsKeyboardDown();
         if (imeKeyboardKeptDown && !keptDown)
             showSoftInput();
         imeKeyboardKeptDown = keptDown;
+    }
+
+    /**
+     * The kind of the field of the shown page that has the focus, as the input type that the keyboard gets for it: a
+     * combination of {@link android.text.InputType} values, such as {@code TYPE_CLASS_TEXT |
+     * TYPE_TEXT_VARIATION_WEB_PASSWORD} for a password field. A text field that has been a password field stays one,
+     * as {@code TYPE_TEXT_VARIATION_VISIBLE_PASSWORD}, also when a "show password" button turns it into a text field,
+     * and {@link #startTextInput} refuses any field that has been one, whatever its type. It is {@code TYPE_NULL}
+     * while no field has the focus, while the view shows no page, and once it is destroyed.
+     * {@link WebChromeClient#onInputFieldChanged} tells when it changes, until the view is destroyed.
+     */
+    public int getInputFieldType() {
+        if (!isInputFieldFocused() || imContext == null || wpeToplevel == null)
+            return EditorInfo.TYPE_NULL;
+        return inputTypeForPurpose(imContext.getInputPurpose(), imContext.getInputHints());
+    }
+
+    /**
+     * Starts typing text in the field of the shown page that has the focus, as an input method does, and returns the
+     * input, through which the app types, or null if no field has the focus. A password field, or one that has been a
+     * password field, takes no such input, and the method returns null for it too. The keyboard's composing text, if
+     * any, stays in the field as typed text, and an input that the app started before ends, as with
+     * {@link WPETextInput#finish}.
+     */
+    public @Nullable WPETextInput startTextInput(@NonNull WPETextInput.Callback callback) {
+        Objects.requireNonNull(callback, "callback");
+        if (!isInputFieldFocused() || imContext == null || wpeToplevel == null)
+            return null;
+        if (isPrivateField(imContext.getInputPurpose(), imContext.getInputHints()))
+            return null;
+        if (textInput != null)
+            textInput.finish();
+        // The keyboard forgets the composition that it had, whose text stays, and its connection: it would finish the
+        // composition again, which is then the app's.
+        imContext.finishPreedit();
+        if (inputMethodManager != null)
+            inputMethodManager.restartInput(this);
+        textInput = new WPETextInput(this, imContext, callback);
+        return textInput;
+    }
+
+    // The view ends the app's text input, whose callback hears of it.
+    private void endTextInput() {
+        WPETextInput input = textInput;
+        if (input == null)
+            return;
+        textInput = null;
+        input.endByView();
+    }
+
+    // Package-private: called by the input once the app ends it.
+    void onTextInputEnded(@NonNull WPETextInput input) {
+        if (textInput == input)
+            textInput = null;
+    }
+
+    // The keyboard edits the focused field, and returns whether the edit goes on. While the app types in the field,
+    // the keyboard only finishes, or empties, a composition that it had before, which the app's composing text has
+    // replaced: that is left out. Typing ends the app's input, whose composing text stays. Package-private: called by
+    // WPEInputConnection.
+    boolean onKeyboardEdit(boolean changesText) {
+        if (textInput == null)
+            return true;
+        if (!changesText)
+            return false;
+        endTextInput();
+        return true;
+    }
+
+    // The chrome client hears of the input type of the focused field in a later task, once the view is done with what
+    // changed it, and only if it changed.
+    private void scheduleInputFieldReport() { mainHandler.post(this::reportInputField); }
+
+    private void reportInputField() {
+        int inputType = getInputFieldType();
+        if (wpeToplevel == null || inputType == reportedInputFieldType)
+            return;
+        reportedInputFieldType = inputType;
+        chromeClient.onInputFieldChanged(this, inputType);
     }
 
     // Takes the input type and options of the focused field, and returns whether they changed.
@@ -1917,10 +2015,15 @@ public class WebView extends FrameLayout {
     private int imeOptionsForPurpose(int purpose, int hints) {
         int action = purpose == WPEInputPurpose.SEARCH ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_NONE;
         int options = action | EditorInfo.IME_FLAG_NO_FULLSCREEN;
-        if (purpose == WPEInputPurpose.PASSWORD || purpose == WPEInputPurpose.PIN ||
-            (hints & WPEInputHints.PRIVATE) != 0 || !getSettings().getPersonalizedLearningEnabled())
+        if (isPrivateField(purpose, hints) || !getSettings().getPersonalizedLearningEnabled())
             options |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         return options;
+    }
+
+    // A password or PIN field, or one that has been a password field.
+    private static boolean isPrivateField(int purpose, int hints) {
+        return purpose == WPEInputPurpose.PASSWORD || purpose == WPEInputPurpose.PIN ||
+            (hints & WPEInputHints.PRIVATE) != 0;
     }
 
     // Makes an input method connected to a field that is gone let go of it: restarting the input asks for a new
@@ -2118,6 +2221,10 @@ public class WebView extends FrameLayout {
         else
             return super.dispatchKeyEvent(event);
 
+        // A key, from a keyboard or from the input method, types in the field: the app's text input ends. A modifier
+        // key alone types nothing.
+        if (type == WPEEventType.KEYBOARD_KEY_DOWN && !KeyEvent.isModifierKey(event.getKeyCode()))
+            endTextInput();
         platformView.dispatchKeyEvent(event.getEventTime(), type, event.getKeyCode(), event.getUnicodeChar(),
                                       event.getMetaState());
         return true;

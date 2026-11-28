@@ -33,7 +33,8 @@ import org.wpewebkit.wpe.WPEInputMethodContext;
  * WebView so IME-synthesised hardware keys follow the same path as physical key presses. Composing
  * text becomes a WebKit preedit, so the page shows it as a composition rather than as final text.
  * A connection goes to the page that the WebView showed when it was made: once that page leaves the WebView, its
- * calls do nothing, until the input method asks for a new connection.
+ * calls do nothing, until the input method asks for a new connection. While the app types in the field with a
+ * WPETextInput, the input method's edits go through the WebView first, see WebView.onKeyboardEdit.
  */
 public class WPEInputConnection extends BaseInputConnection {
     private final WebView webView;
@@ -61,7 +62,9 @@ public class WPEInputConnection extends BaseInputConnection {
         if (!isCurrent())
             return false;
         // Empty text still matters while composing: it replaces the composing text with nothing.
-        imContext.commitText(text != null ? text.toString() : "");
+        String committed = text != null ? text.toString() : "";
+        if (webView.onKeyboardEdit(!committed.isEmpty()))
+            imContext.commitText(committed);
         return true;
     }
 
@@ -69,6 +72,8 @@ public class WPEInputConnection extends BaseInputConnection {
     public boolean deleteSurroundingText(int beforeLength, int afterLength) {
         if (!isCurrent())
             return false;
+        if (!webView.onKeyboardEdit(beforeLength > 0 || afterLength > 0))
+            return true;
         // Java char units per BaseInputConnection contract: supplementary chars count as 2.
         if (beforeLength > 0)
             imContext.deleteSurrounding(-beforeLength, beforeLength);
@@ -89,7 +94,8 @@ public class WPEInputConnection extends BaseInputConnection {
         if (!isCurrent())
             return false;
         String composing = text != null ? text.toString() : "";
-        imContext.setPreedit(composing, preeditCursorOffset(composing.length(), newCursorPosition));
+        if (webView.onKeyboardEdit(!composing.isEmpty()))
+            imContext.setPreedit(composing, preeditCursorOffset(composing.length(), newCursorPosition));
         return true;
     }
 
@@ -97,7 +103,8 @@ public class WPEInputConnection extends BaseInputConnection {
     public boolean finishComposingText() {
         if (!isCurrent())
             return false;
-        imContext.finishPreedit();
+        if (webView.onKeyboardEdit(false))
+            imContext.finishPreedit();
         return true;
     }
 

@@ -80,6 +80,15 @@ public class WebChromeClient {
     public void onFaviconChanged(@NonNull WebView view) {}
 
     /**
+     * Tells the app that a field of the shown page gained or lost the focus, or became another kind of field, with
+     * the input type that {@link WebView#getInputFieldType()} gives for it, {@code TYPE_NULL} once no field has the
+     * focus. The app may offer to type in the field then, as with speech input, through
+     * {@link WebView#startTextInput}. It comes in a task after the change, once the view is done with it. As the
+     * keyboard is the view's, the view's chrome client hears it for every page that the view shows, also the app's.
+     */
+    public void onInputFieldChanged(@NonNull WebView view, int inputType) {}
+
+    /**
      * Tells the app that an element of the page went fullscreen, as a video does with its fullscreen button, or any
      * element with {@code element.requestFullscreen()}. The element now fills the {@link WebView}, which draws the page
      * itself, so there is no other view to show: the app gives the WebView the whole screen where it is, for example
