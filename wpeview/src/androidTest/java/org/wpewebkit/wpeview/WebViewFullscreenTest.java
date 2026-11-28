@@ -49,6 +49,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeFalse;
 
 /**
  * How a page goes fullscreen and leaves it. The element fills the WebView, and the app hears of it through
@@ -193,6 +194,7 @@ public class WebViewFullscreenTest {
     // since Android ignores the orientation an app asks for on large screens.
     @Test
     public void testTurningKeepsFullscreen() throws Exception {
+        assumeFalse("A window on a headset does not turn", WebViewActivityScenarioHelper.isHeadset());
         enterFullscreen();
 
         UiAutomation automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();

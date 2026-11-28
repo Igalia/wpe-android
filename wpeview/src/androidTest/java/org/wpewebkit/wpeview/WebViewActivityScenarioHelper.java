@@ -2,6 +2,8 @@ package org.wpewebkit.wpeview;
 
 import android.app.UiModeManager;
 import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.os.ParcelFileDescriptor;
 import android.util.Base64;
 
@@ -85,6 +87,20 @@ public class WebViewActivityScenarioHelper {
                 bytes.write(buffer, 0, read);
             return bytes.toString(StandardCharsets.UTF_8.name());
         }
+    }
+
+    /**
+     * Whether the device is a headset, which shows apps in windows that the user places in the room. Headsets may
+     * declare Android's head tracking feature or its headset UI mode, but the Quest declares neither, so this also
+     * looks for the feature of its system, Horizon OS.
+     */
+    public static boolean isHeadset() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        PackageManager packageManager = context.getPackageManager();
+        int uiModeType = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
+        return packageManager.hasSystemFeature(PackageManager.FEATURE_VR_HEADTRACKING) ||
+            uiModeType == Configuration.UI_MODE_TYPE_VR_HEADSET ||
+            packageManager.hasSystemFeature("horizonos.software.horizon_os");
     }
 
     /**
