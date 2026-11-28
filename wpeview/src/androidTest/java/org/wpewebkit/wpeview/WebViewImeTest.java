@@ -5,6 +5,7 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -1148,6 +1149,258 @@ public class WebViewImeTest {
             assertComposition(scenario, "The field of the page shown next did not get its own text",
                               "document.getElementById('editor').value === 'new'");
             assertFalse(WebPageTestHelper.evaluate(first, "document.getElementById('editor').value").contains("stale"));
+        } finally {
+            WebPageTestHelper.onMain(() -> {
+                first.destroy();
+                second.destroy();
+                context.get().destroy();
+            });
+        }
+    }
+
+    // Hears that the view ended a text input of the app.
+    private static final class EndedCallback implements WPETextInput.Callback {
+        final CountDownLatch ended = new CountDownLatch(1);
+
+        @Override
+        public void onEnded(@NonNull WPETextInput input) {
+            assertTrue("The input ended without its state", input.isEnded());
+            ended.countDown();
+        }
+    }
+
+    // Keeps the last input type that the chrome client heard of.
+    private static final class InputFieldClient extends WebChromeClient {
+        int lastInputType = EditorInfo.TYPE_NULL;
+
+        @Override
+        public void onInputFieldChanged(@NonNull WebView view, int inputType) {
+            assertEquals("The chrome client heard another input type than the view has", view.getInputFieldType(),
+                         inputType);
+            lastInputType = inputType;
+        }
+    }
+
+    // Whether the input type is that of a plain text field.
+    private static boolean isTextType(int inputType) {
+        return (inputType & EditorInfo.TYPE_MASK_CLASS) == EditorInfo.TYPE_CLASS_TEXT &&
+            (inputType & EditorInfo.TYPE_MASK_VARIATION) == EditorInfo.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+    }
+
+    private static boolean isPasswordType(int inputType) {
+        return (inputType & EditorInfo.TYPE_MASK_CLASS) == EditorInfo.TYPE_CLASS_TEXT &&
+            (inputType & EditorInfo.TYPE_MASK_VARIATION) == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+    }
+
+    /**
+     * The app types in the focused field at the caret, after the keyboard's composing text, which stays: its composing
+     * text replaces the one before, a commit replaces it, and cancelling takes it out. The keyboard finishing the
+     * composition that it had, as it restarts, does not finish the app's.
+     */
+    @Test
+    public void testTextInputTypesInTheFocusedField() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = webViewActivityTestRule.getScenario();
+        scenario.onActivity(activity -> activity.getWebView().requestFocus());
+        WebViewActivityScenarioHelper.loadHtmlSync(scenario, new TestWebViewClient(), COMPOSITION_PAGE);
+        scenario.moveToState(Lifecycle.State.RESUMED);
+        InputConnection connection = focusEditor(scenario);
+        EndedCallback callback = new EndedCallback();
+        AtomicReference<WPETextInput> input = new AtomicReference<>();
+        scenario.onActivity(activity -> {
+            WebView view = activity.getWebView();
+            assertTrue("The focused field is not a text field", isTextType(view.getInputFieldType()));
+            connection.setComposingText("hola", 1);
+            input.set(view.startTextInput(callback));
+            assertNotNull("The focused field took no text input", input.get());
+            input.get().setComposingText(" el");
+            connection.finishComposingText();
+            input.get().setComposingText(" el tiempo");
+        });
+        assertComposition(scenario, "The app's composing text is not one composition after the keyboard's text",
+                          "document.getElementById('editor').value === 'hola el tiempo' && window.events.join() === "
+                              + "'compositionstart:,compositionupdate:hola,compositionend:hola,compositionstart:,"
+                              + "compositionupdate: el,compositionupdate: el tiempo'");
+
+        scenario.onActivity(activity -> {
+            assertTrue(input.get().commitText(" el tiempo en Madrid"));
+            input.get().finish();
+            assertTrue(input.get().isEnded());
+            assertFalse("An ended input took text", input.get().setComposingText(" x"));
+            WPETextInput cancelled = activity.getWebView().startTextInput(callback);
+            assertNotNull(cancelled);
+            cancelled.setComposingText(" tomorrow");
+            cancelled.cancel();
+        });
+        assertComposition(scenario, "Committing, finishing or cancelling the app's text went wrong",
+                          "document.getElementById('editor').value === 'hola el tiempo en Madrid' && "
+                              + "window.events.join().endsWith('compositionupdate: tomorrow,compositionend:')");
+        assertEquals("The view ended an input that the app ended", 1, callback.ended.getCount());
+    }
+
+    /**
+     * Typing on the keyboard, with text or with keys, ends the app's input, whose composing text stays, and the app
+     * hears of it.
+     */
+    @Test
+    public void testKeyboardTypingEndsTheTextInput() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = webViewActivityTestRule.getScenario();
+        scenario.onActivity(activity -> activity.getWebView().requestFocus());
+        WebViewActivityScenarioHelper.loadHtmlSync(scenario, new TestWebViewClient(), COMPOSITION_PAGE);
+        scenario.moveToState(Lifecycle.State.RESUMED);
+        InputConnection connection = focusEditor(scenario);
+
+        EndedCallback byText = new EndedCallback();
+        AtomicReference<WPETextInput> input = new AtomicReference<>();
+        scenario.onActivity(activity -> {
+            input.set(activity.getWebView().startTextInput(byText));
+            input.get().setComposingText("el tiempo");
+            connection.commitText("!", 1);
+            assertTrue("Typing on the keyboard did not end the input", input.get().isEnded());
+            assertFalse("An ended input took text", input.get().setComposingText("x"));
+        });
+        assertTrue("The app did not hear that typing ended its input", byText.ended.await(10, TimeUnit.SECONDS));
+
+        EndedCallback byKey = new EndedCallback();
+        scenario.onActivity(activity -> {
+            input.set(activity.getWebView().startTextInput(byKey));
+            input.get().setComposingText(" a");
+            long now = SystemClock.uptimeMillis();
+            connection.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_B, 0));
+            connection.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_B, 0));
+            assertTrue("A key did not end the input", input.get().isEnded());
+        });
+        assertTrue("The app did not hear that a key ended its input", byKey.ended.await(10, TimeUnit.SECONDS));
+        assertComposition(scenario, "The app's composing text did not stay before the keyboard's",
+                          "document.getElementById('editor').value === 'el tiempo! ab'");
+    }
+
+    /**
+     * The chrome client hears the input type of the focused field as it gains the focus, as the focus moves to a
+     * password field, which takes no text input, and as it leaves. The view ends the app's input when the field
+     * changes.
+     */
+    @Test
+    public void testInputFieldChangesEndTheTextInput() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = webViewActivityTestRule.getScenario();
+        InputFieldClient chromeClient = new InputFieldClient();
+        scenario.onActivity(activity -> {
+            activity.getWebView().setWebChromeClient(chromeClient);
+            activity.getWebView().requestFocus();
+        });
+        WebViewActivityScenarioHelper.loadHtmlSync(
+            scenario, new TestWebViewClient(),
+            COMPOSITION_PAGE.replace("<input id='other'>", "<input id='other' type='password'>"));
+        scenario.moveToState(Lifecycle.State.RESUMED);
+        focusEditor(scenario);
+        WebPageTestHelper.waitFor("The chrome client did not hear of the text field",
+                                  () -> isTextType(chromeClient.lastInputType));
+
+        EndedCallback callback = new EndedCallback();
+        AtomicReference<WPETextInput> input = new AtomicReference<>();
+        scenario.onActivity(activity -> {
+            input.set(activity.getWebView().startTextInput(callback));
+            input.get().setComposingText("abc");
+        });
+        assertTrue("The focus did not move to the password field",
+                   focusUntil(scenario, "other", view -> isPasswordType(view.getInputFieldType())));
+        assertTrue("Moving the focus did not end the input", callback.ended.await(10, TimeUnit.SECONDS));
+        WebPageTestHelper.waitFor("The chrome client did not hear of the password field",
+                                  () -> isPasswordType(chromeClient.lastInputType));
+        scenario.onActivity(activity -> {
+            assertNull("A password field took text input", activity.getWebView().startTextInput(callback));
+            activity.getWebView().evaluateJavascript("document.getElementById('other').blur()", null);
+        });
+        WebPageTestHelper.waitFor("The chrome client did not hear that no field has the focus",
+                                  () -> chromeClient.lastInputType == EditorInfo.TYPE_NULL);
+        scenario.onActivity(activity -> {
+            assertEquals(EditorInfo.TYPE_NULL, activity.getWebView().getInputFieldType());
+            assertNull("No field took text input", activity.getWebView().startTextInput(callback));
+        });
+        assertComposition(scenario, "The app's composing text did not stay in its field",
+                          "document.getElementById('editor').value === 'abc' && "
+                              + "document.getElementById('other').value === ''");
+    }
+
+    /**
+     * Empty composing text keeps the composition that the app started, which the end of the input finishes, so that
+     * the keyboard's composition after it starts anew.
+     */
+    @Test
+    public void testEmptyComposingTextIsFinished() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = webViewActivityTestRule.getScenario();
+        scenario.onActivity(activity -> activity.getWebView().requestFocus());
+        WebViewActivityScenarioHelper.loadHtmlSync(scenario, new TestWebViewClient(), COMPOSITION_PAGE);
+        scenario.moveToState(Lifecycle.State.RESUMED);
+        InputConnection connection = focusEditor(scenario);
+        scenario.onActivity(activity -> {
+            WPETextInput input = activity.getWebView().startTextInput(new EndedCallback());
+            input.setComposingText("ab");
+            input.setComposingText("");
+            input.finish();
+            connection.setComposingText("k", 1);
+        });
+        assertComposition(scenario, "The keyboard's composition did not start anew",
+                          "document.getElementById('editor').value === 'k' && window.events.join().endsWith("
+                              + "'compositionend:,compositionstart:,compositionupdate:k')");
+    }
+
+    /** A tap in the page ends the composition, and with it the app's input, whose text stays. */
+    @Test
+    public void testTapEndsTheTextInput() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = webViewActivityTestRule.getScenario();
+        scenario.onActivity(activity -> activity.getWebView().requestFocus());
+        // Each field fills half of the view, so a tap at three quarters of its height lands on #other.
+        WebViewActivityScenarioHelper.loadHtmlSync(
+            scenario, new TestWebViewClient(),
+            COMPOSITION_PAGE.replace("<html>", "<html><style>html, body { margin: 0 } input { display: block; "
+                                                   + "box-sizing: border-box; width: 100%; height: 50vh }</style>"));
+        scenario.moveToState(Lifecycle.State.RESUMED);
+        focusEditor(scenario);
+        EndedCallback callback = new EndedCallback();
+        scenario.onActivity(activity -> activity.getWebView().startTextInput(callback).setComposingText("wor"));
+        assertComposition(scenario, "The app's composing text is not a composition",
+                          "document.getElementById('editor').value === 'wor'");
+        scenario.onActivity(activity -> {
+            WebView view = activity.getWebView();
+            tap(view, view.getWidth() / 2f, view.getHeight() * 3 / 4f);
+        });
+        assertTrue("The tap did not end the input", callback.ended.await(10, TimeUnit.SECONDS));
+        assertComposition(scenario, "The app's text did not stay after the tap",
+                          "document.getElementById('editor').value === 'wor'");
+    }
+
+    /** Showing another page ends the app's input in the field of the page that leaves, and the field is gone. */
+    @Test
+    public void testPageLeavingEndsTheTextInput() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = webViewActivityTestRule.getScenario();
+        scenario.moveToState(Lifecycle.State.RESUMED);
+        AtomicReference<WebContext> context = new AtomicReference<>();
+        scenario.onActivity(activity -> context.set(new WebContext(activity, false, true)));
+        WebPageTestHelper.RecordingClient client = new WebPageTestHelper.RecordingClient();
+        WebPage first = WebPageTestHelper.newPage(context.get(), client);
+        WebPage second = WebPageTestHelper.newPage(context.get(), client);
+        InputFieldClient chromeClient = new InputFieldClient();
+        try {
+            WebPageTestHelper.loadHtml(first, client, COMPOSITION_PAGE);
+            WebPageTestHelper.loadHtml(second, client, COMPOSITION_PAGE);
+            scenario.onActivity(activity -> {
+                activity.getWebView().setWebChromeClient(chromeClient);
+                activity.getWebView().requestFocus();
+                activity.getWebView().setPage(first);
+            });
+            focusEditor(scenario);
+            WebPageTestHelper.waitFor("The chrome client did not hear of the field",
+                                      () -> isTextType(chromeClient.lastInputType));
+            EndedCallback callback = new EndedCallback();
+            scenario.onActivity(activity -> {
+                activity.getWebView().startTextInput(callback).setComposingText("hel");
+                activity.getWebView().setPage(second);
+            });
+            assertTrue("Showing another page did not end the input", callback.ended.await(10, TimeUnit.SECONDS));
+            WebPageTestHelper.waitFor("The chrome client did not hear that the field is gone",
+                                      () -> chromeClient.lastInputType == EditorInfo.TYPE_NULL);
+            assertEquals("\"hel\"", WebPageTestHelper.evaluate(first, "document.getElementById('editor').value"));
+            assertEquals("\"\"", WebPageTestHelper.evaluate(second, "document.getElementById('editor').value"));
         } finally {
             WebPageTestHelper.onMain(() -> {
                 first.destroy();
