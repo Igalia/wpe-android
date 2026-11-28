@@ -46,6 +46,11 @@ import org.wpewebkit.wpe.WPEView;
  * <p>Pages have no way to cancel a press of a mouse. When Android cancels the touch stream of a press, or the page
  * leaves the view while a button is held, the pointer leaves the page, and the buttons are released out of it, so that
  * the element pressed gets no click.
+ *
+ * <p>A headset that emulates a touchscreen with the rays of its controllers and hands sends the hover of a ray as
+ * hover events of a touchscreen, and its presses as touches. The hover goes to the page as a mouse that holds no
+ * button, and the touches as touches, so that a drag scrolls the page as a finger does. The pointer stays over the page
+ * while it touches it, as an element that the hover opened, such as a menu, must stay for the touch.
  */
 final class MouseInput {
     // The buttons that pages get. The Back and Forward buttons of a mouse come as keys too.
@@ -59,7 +64,8 @@ final class MouseInput {
     private static final int TOUCHPAD_SCROLL = 2;
     private static final int IGNORED = 3;
 
-    // How long the pointer stays over the page after a hover exit that tells no button, in milliseconds.
+    // How long the pointer stays over the page after a hover exit that tells no button, or after a ray lifts, in
+    // milliseconds. On the Quest, the hover enter after a press comes about 15 milliseconds after the ray lifts.
     private static final long LEAVE_DELAY = 100;
 
     private final WebView webView;
@@ -86,11 +92,20 @@ final class MouseInput {
     private float fingerY;
     private boolean scrolled;
 
+    // Whether the device is a headset whose rays emulate a touchscreen. The WebView sets it once the display exists,
+    // which is after it makes its MouseInput. Package private: set by the WebView.
+    boolean emulatedTouchscreen;
+
     MouseInput(@NonNull WebView webView) { this.webView = webView; }
 
     // Whether the event comes from a mouse, or from a touchpad that moves the pointer.
     private static boolean isFromMouse(@NonNull MotionEvent event) {
         return event.isFromSource(InputDevice.SOURCE_MOUSE);
+    }
+
+    // Whether the event comes from the ray of a headset that emulates a touchscreen.
+    private boolean isFromEmulatedTouchscreen(@NonNull MotionEvent event) {
+        return emulatedTouchscreen && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN);
     }
 
     private static int streamOf(@NonNull MotionEvent event) {
@@ -106,15 +121,21 @@ final class MouseInput {
         return TOUCHES;
     }
 
-    /** Takes the hover events of a mouse. Returns whether it took the event. */
+    /**
+     * Takes the hover events of a mouse, and of the rays of a headset that emulates a touchscreen. Returns whether it
+     * took the event.
+     */
     boolean onHoverEvent(@NonNull MotionEvent event) {
-        if (!isFromMouse(event) || webView.platformView == null || webView.wpeToplevel == null)
+        boolean mouse = isFromMouse(event);
+        if ((!mouse && !isFromEmulatedTouchscreen(event)) || webView.platformView == null ||
+            webView.wpeToplevel == null)
             return false;
         switch (event.getActionMasked()) {
         case MotionEvent.ACTION_HOVER_ENTER:
         case MotionEvent.ACTION_HOVER_MOVE:
             webView.removeCallbacks(leave);
-            update(event, event.getButtonState());
+            // A ray presses with touches, and its hover changes no button, nor the buttons held when the page left.
+            update(event, mouse ? event.getButtonState() : buttons | ignoredButtons);
             return true;
         case MotionEvent.ACTION_HOVER_EXIT:
             // The exit of a press tells the button, and its touch stream follows. The exit of a touchpad gesture
@@ -164,12 +185,21 @@ final class MouseInput {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             int kind = streamOf(event);
-            if (isFromMouse(event))
+            // The pointer stays over the page while it presses, also when the hover exit before the press told no
+            // button.
+            if (isFromMouse(event) || isFromEmulatedTouchscreen(event))
                 webView.removeCallbacks(leave);
             if (kind != TOUCHES || event.getDeviceId() == streamDevice) {
                 stream = kind;
                 streamDevice = event.getDeviceId();
             }
+        }
+        // After a press, a ray sends its next hover enter to the view it is over, and none here when it lifts out of
+        // the view, nor when a parent takes its touches: the pointer leaves the page unless a hover enter follows.
+        if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) &&
+            isFromEmulatedTouchscreen(event)) {
+            exitTime = event.getEventTime();
+            webView.postDelayed(leave, LEAVE_DELAY);
         }
         if (stream == TOUCHES || event.getDeviceId() != streamDevice)
             return false;

@@ -298,6 +298,7 @@ public class WebView extends FrameLayout {
         this.inputMethodManager = (InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         this.wpeToplevel = new WPEToplevel(WPERuntime.getInstance().getDisplay(), null);
         this.wpeToplevel.setListener(this::onFullscreenRequested);
+        mouse.emulatedTouchscreen = WPERuntime.getInstance().getDisplay().emulatesTouchscreen();
         this.backgroundColor = backgroundColor;
         // A new SurfaceView cuts its hole in the window only after its first draw. Until then the window shows this
         // view's own background where the page goes, so give it the page color too, unless XML gave it a drawable that
