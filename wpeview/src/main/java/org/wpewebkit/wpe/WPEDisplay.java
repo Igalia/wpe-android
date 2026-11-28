@@ -20,6 +20,7 @@ package org.wpewebkit.wpe;
 
 import android.content.ComponentCallbacks;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Point;
 import android.hardware.display.DisplayManager;
@@ -95,6 +96,7 @@ public final class WPEDisplay {
             updateInputDevices();
         }
     };
+    private final boolean emulatesTouchscreen;
 
     // Pages see whether the app is in dark mode, with the prefers-color-scheme media feature, and the ones that allow a
     // dark color scheme get it. WebKit has one such setting for the whole display, so it follows the night mode of the
@@ -123,6 +125,14 @@ public final class WPEDisplay {
         this.context = context.getApplicationContext();
         displayManager = this.context.getSystemService(DisplayManager.class);
         inputManager = this.context.getSystemService(InputManager.class);
+        // Every device with a touchscreen has Android's fake touch feature too. Without a touchscreen, the feature
+        // tells that another pointer emulates touches. On a laptop that pointer is a mouse or a touchpad, which presses
+        // as a mouse. On a headset it is the ray of a controller or a hand, which hovers over windows and presses them
+        // with touches.
+        PackageManager packageManager = this.context.getPackageManager();
+        emulatesTouchscreen = packageManager.hasSystemFeature(PackageManager.FEATURE_FAKETOUCH) &&
+                              !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) &&
+                              isHeadset(this.context);
         mNativePtr = nativeInit();
         if (mNativePtr == 0)
             return;
@@ -142,6 +152,15 @@ public final class WPEDisplay {
         this.context.registerComponentCallbacks(configurationCallbacks);
 
         nativeSetDragThreshold(mNativePtr, touchSlop());
+    }
+
+    // A headset tracks the head or runs in the headset UI mode. Horizon OS tells neither, but has a feature of its own.
+    private static boolean isHeadset(@NonNull Context context) {
+        PackageManager packageManager = context.getPackageManager();
+        int uiModeType = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
+        return packageManager.hasSystemFeature(PackageManager.FEATURE_VR_HEADTRACKING) ||
+            uiModeType == Configuration.UI_MODE_TYPE_VR_HEADSET ||
+            packageManager.hasSystemFeature("horizonos.software.horizon_os");
     }
 
     /**
@@ -204,11 +223,14 @@ public final class WPEDisplay {
 
     // Pages learn from the kinds of input devices whether the primary pointer is coarse or fine and whether it can
     // hover: a touchscreen is coarse and cannot hover, while a mouse or a touchpad is fine and can, and is the primary
-    // pointer while it is connected. A stylus goes with its touchscreen. There is always a keyboard, on the screen if
-    // there is no other. Package-private: called from the InputDeviceListener inner class (avoids a synthetic
-    // accessor).
+    // pointer while it is connected. A stylus goes with its touchscreen. The rays of a headset that emulates a
+    // touchscreen are in no list of input devices, and pages get them as a mouse and a touchscreen, see
+    // emulatesTouchscreen(). There is always a keyboard, on the screen if there is no other. Package-private: called
+    // from the InputDeviceListener inner class (avoids a synthetic accessor).
     void updateInputDevices() {
         int devices = INPUT_DEVICE_KEYBOARD;
+        if (emulatesTouchscreen)
+            devices |= INPUT_DEVICE_MOUSE | INPUT_DEVICE_TOUCHSCREEN;
         for (int deviceId : inputManager.getInputDeviceIds()) {
             InputDevice device = inputManager.getInputDevice(deviceId);
             if (device == null || !device.isEnabled())
@@ -231,6 +253,13 @@ public final class WPEDisplay {
         float density = configurationContext.getResources().getDisplayMetrics().density;
         return Math.round(ViewConfiguration.get(configurationContext).getScaledTouchSlop() / density);
     }
+
+    /**
+     * Whether the device is a headset with no touchscreen, whose controllers and hands emulate one with their rays,
+     * which hover over windows and touch them. Pages get the hover of a ray as a mouse, and its touches as touches:
+     * they see a fine pointer that hovers, and a touchscreen.
+     */
+    public boolean emulatesTouchscreen() { return emulatesTouchscreen; }
 
     /** Whether the app is in dark mode, as the pages see it. */
     public boolean isDarkMode() { return darkMode; }
