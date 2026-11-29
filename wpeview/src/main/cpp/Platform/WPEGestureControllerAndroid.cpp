@@ -36,7 +36,7 @@ double distance(Position a, Position b)
     return std::hypot(a.x - b.x, a.y - b.y);
 }
 
-// Rounded, as WPE's own controller does, so that the deltas of a drag add up to the whole move.
+// Rounded, as WPE's own controller does.
 std::optional<Position> positionOf(WPEEvent* event)
 {
     double x;
@@ -177,7 +177,10 @@ public:
                 else {
                     m_gesture = WPE_GESTURE_DRAG;
                     m_dragBegin = true;
-                    m_nextDeltaReferencePosition = m_downPosition;
+                    // The drag goes from where the finger left the touch slop on its way, as Android's scrolling
+                    // views take off the slop, so that the page does not jump by the slop when the touch becomes a
+                    // drag.
+                    m_nextDeltaReferencePosition = slopEdgeToward(point);
                 }
             } else if (m_gesture == WPE_GESTURE_DRAG)
                 m_dragBegin = false;
@@ -302,6 +305,16 @@ private:
                 return it->endTime && isAtOrAfter(time, *it->endTime);
         }
         return false;
+    }
+
+    // Where the way from the touch down to a point farther than the touch slop crosses the edge of the slop. Not
+    // rounded: the first delta of a drag must not be zero, or WebKit would not latch the scroll of the drag to what
+    // the finger is on.
+    Position slopEdgeToward(Position point) const
+    {
+        double scale = m_slop / distance(point, m_downPosition);
+        return Position {m_downPosition.x + ((point.x - m_downPosition.x) * scale),
+            m_downPosition.y + ((point.y - m_downPosition.y) * scale)};
     }
 
     void updateDelta(Position position)

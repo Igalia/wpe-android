@@ -104,23 +104,29 @@ public class WebViewTouchTest {
      */
     private void moveFinger(ActivityScenario<WebViewTestActivity> scenario, float[][]... paths) {
         scenario.onActivity(activity -> {
-            WebView view = activity.getWebView();
-            float x = view.getWidth() / 2f;
-            float y = view.getHeight() / 2f;
-            for (float[][] path : paths) {
-                long downTime = Math.max(SystemClock.uptimeMillis(), lastEventTime + 50);
-                for (int i = 0; i < path.length; i++) {
-                    int action = i == 0                 ? MotionEvent.ACTION_DOWN
-                                 : i == path.length - 1 ? MotionEvent.ACTION_UP
-                                                        : MotionEvent.ACTION_MOVE;
-                    lastEventTime = downTime + 16L * i;
-                    MotionEvent event =
-                        MotionEvent.obtain(downTime, lastEventTime, action, x + path[i][0], y + path[i][1], 0);
-                    view.dispatchTouchEvent(event);
-                    event.recycle();
-                }
-            }
+            for (float[][] path : paths)
+                sendPoints(activity.getWebView(), path, nextDownTime(), 0, path.length);
         });
+    }
+
+    private long nextDownTime() { return Math.max(SystemClock.uptimeMillis(), lastEventTime + 50); }
+
+    /**
+     * Sends the points from start to end, excluded, of a finger path over the target, as moveFinger() does. The finger
+     * is down from the first point of the path and up at its last one.
+     */
+    private void sendPoints(WebView view, float[][] path, long downTime, int start, int end) {
+        float x = view.getWidth() / 2f;
+        float y = view.getHeight() / 2f;
+        for (int i = start; i < end; i++) {
+            int action = i == 0                 ? MotionEvent.ACTION_DOWN
+                         : i == path.length - 1 ? MotionEvent.ACTION_UP
+                                                : MotionEvent.ACTION_MOVE;
+            lastEventTime = downTime + 16L * i;
+            MotionEvent event = MotionEvent.obtain(downTime, lastEventTime, action, x + path[i][0], y + path[i][1], 0);
+            view.dispatchTouchEvent(event);
+            event.recycle();
+        }
     }
 
     /** Android's touch slop of the view in pixels, and the number of pixels in a logical pixel. */
@@ -145,6 +151,17 @@ public class WebViewTouchTest {
     }
 
     /**
+     * A drag upwards in two equal steps, as far as Android's touch slop of the view plus the given number of logical
+     * pixels, which scrolls the page down.
+     */
+    private static float[][] dragPastTheSlop(ActivityScenario<WebViewTestActivity> scenario, float pastTheSlop) {
+        float[] slopAndDensity = slopAndDensity(scenario);
+        float slop = slopAndDensity[0];
+        float step = pastTheSlop * slopAndDensity[1] / 2;
+        return new float[][] {{0, 0}, {0, -(slop + step)}, {0, -(slop + 2 * step)}, {0, -(slop + 2 * step)}};
+    }
+
+    /**
      * Taps with two fingers that overlap, as in quick taps with two thumbs: a finger on the left half of the target,
      * then one on the right half while the first is still down, then one of them lifts, and then the other.
      */
@@ -154,7 +171,7 @@ public class WebViewTouchTest {
             float y = view.getHeight() / 2f;
             float left = view.getWidth() / 4f;
             float right = view.getWidth() * 3 / 4f;
-            long downTime = Math.max(SystemClock.uptimeMillis(), lastEventTime + 50);
+            long downTime = nextDownTime();
             int secondDown = MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
             int liftedIndex = firstLiftsFirst ? 0 : 1;
             int firstLift = MotionEvent.ACTION_POINTER_UP | (liftedIndex << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
@@ -316,6 +333,25 @@ public class WebViewTouchTest {
         moveFinger(scenario, DRAG);
         assertAfterTouches(scenario, 1, "scrollY > 100", "true");
         assertAfterTouches(scenario, 1, "clicks", "0");
+    }
+
+    /**
+     * The page scrolls by how far the finger goes past the touch slop: it does not jump by the slop when the touch
+     * becomes a drag. The scroll is read while the finger is still down, before the page flings. After its two steps
+     * the page has scrolled 20 and then 40 pixels, or the slop more with the jump, so that only the end of a drag
+     * without the jump is near 40.
+     */
+    @Test
+    public void testDragScrollsFromTheEdgeOfTheTouchSlop() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = loadPage(null);
+        float[][] path = dragPastTheSlop(scenario, 40);
+        long downTime = nextDownTime();
+        scenario.onActivity(activity -> sendPoints(activity.getWebView(), path, downTime, 0, path.length - 1));
+        String scrolledBy40 =
+            WebViewActivityScenarioHelper.waitForJavaScriptResult(scenario, "Math.abs(scrollY - 40) <= 2", "true");
+        assertEquals("The page scrolled by " + run(scenario, "scrollY") + " pixels", "true", scrolledBy40);
+        scenario.onActivity(
+            activity -> sendPoints(activity.getWebView(), path, downTime, path.length - 1, path.length));
     }
 
     @Test
