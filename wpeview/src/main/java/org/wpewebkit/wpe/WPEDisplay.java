@@ -30,6 +30,7 @@ import android.util.DisplayMetrics;
 import android.util.SparseArray;
 import android.view.Display;
 import android.view.InputDevice;
+import android.view.ViewConfiguration;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -44,7 +45,7 @@ import java.util.WeakHashMap;
  * WPEDisplay is an owning JNI proxy for a native WPEDisplay object.
  * <p>It has a screen for each Android display, kept up to date as displays come, change and go: when the device
  * turns or folds, or the display size setting changes. It also tells WebKit which kinds of input devices are
- * connected, and whether the app is in dark mode.</p>
+ * connected, whether the app is in dark mode, and how far a touch may move and still be a tap.</p>
  */
 @UiThread
 public final class WPEDisplay {
@@ -139,6 +140,8 @@ public final class WPEDisplay {
 
         updateDarkMode(this.context.getResources().getConfiguration());
         this.context.registerComponentCallbacks(configurationCallbacks);
+
+        nativeSetDragThreshold(mNativePtr, touchSlop());
     }
 
     /**
@@ -219,6 +222,16 @@ public final class WPEDisplay {
             nativeSetAvailableInputDevices(mNativePtr, devices);
     }
 
+    // How far a touch may move and still be a tap, in logical pixels: Android's touch slop, so that pages take taps as
+    // the rest of the device does. WebKit's default is the slop of a phone, while a headset has a larger one, since its
+    // ray moves a little while the trigger is pressed. The slop is the same on every display in logical pixels. A
+    // context made for a configuration may read it, unlike the application context.
+    private int touchSlop() {
+        Context configurationContext = context.createConfigurationContext(context.getResources().getConfiguration());
+        float density = configurationContext.getResources().getDisplayMetrics().density;
+        return Math.round(ViewConfiguration.get(configurationContext).getScaledTouchSlop() / density);
+    }
+
     /** Whether the app is in dark mode, as the pages see it. */
     public boolean isDarkMode() { return darkMode; }
 
@@ -257,4 +270,5 @@ public final class WPEDisplay {
     private native void nativeRemoveScreen(long nativePtr, long screenPtr);
     private native void nativeSetAvailableInputDevices(long nativePtr, int devices);
     private native void nativeSetDarkMode(long nativePtr, boolean darkMode);
+    private native void nativeSetDragThreshold(long nativePtr, int threshold);
 }

@@ -37,7 +37,8 @@ public:
             JNI::NativeMethod<void(jlong, jlong)>("nativeAddScreen", nativeAddScreen),
             JNI::NativeMethod<void(jlong, jlong)>("nativeRemoveScreen", nativeRemoveScreen),
             JNI::NativeMethod<void(jlong, jint)>("nativeSetAvailableInputDevices", nativeSetAvailableInputDevices),
-            JNI::NativeMethod<void(jlong, jboolean)>("nativeSetDarkMode", nativeSetDarkMode));
+            JNI::NativeMethod<void(jlong, jboolean)>("nativeSetDarkMode", nativeSetDarkMode),
+            JNI::NativeMethod<void(jlong, jint)>("nativeSetDragThreshold", nativeSetDragThreshold));
     }
 
 private:
@@ -86,6 +87,16 @@ private:
         if (!wpe_settings_set_boolean(
                 settings, WPE_SETTING_DARK_MODE, darkMode ? TRUE : FALSE, WPE_SETTINGS_SOURCE_PLATFORM, &error))
             Logging::logError("WPEDisplay: failed to set dark mode: %s", error ? error->message : "unknown");
+    }
+
+    // WPEView's gesture controller reads it when a touch starts: a touch that moves farther is no tap.
+    static void nativeSetDragThreshold(JNIEnv*, jobject, jlong displayPtr, jint threshold)
+    {
+        auto* settings = wpe_display_get_settings(JNI::from_jlong<WPEDisplay>(displayPtr));
+        g_autoptr(GError) error = nullptr;
+        if (!wpe_settings_set_uint32(settings, WPE_SETTING_DRAG_THRESHOLD, static_cast<guint32>(threshold),
+                WPE_SETTINGS_SOURCE_PLATFORM, &error))
+            Logging::logError("WPEDisplay: failed to set the drag threshold: %s", error ? error->message : "unknown");
     }
 };
 
