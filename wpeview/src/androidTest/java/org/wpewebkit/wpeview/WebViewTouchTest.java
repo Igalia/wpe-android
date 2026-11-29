@@ -3,6 +3,7 @@ package org.wpewebkit.wpeview;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
@@ -15,8 +16,9 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.assertEquals;
 
 /**
- * Taps and drags with a finger, which always moves a little during a tap. Pages that cancel touchmove, as the
- * scroll locks of popup menus do, still get a click from a tap, and are not scrolled.
+ * Taps and drags with a finger, which always moves a little during a tap. A finger may move as far as Android's touch
+ * slop and still tap. Pages that cancel touchmove, as the scroll locks of popup menus do, still get a click from a
+ * tap, and are not scrolled.
  */
 @RunWith(AndroidJUnit4.class)
 public class WebViewTouchTest {
@@ -119,6 +121,27 @@ public class WebViewTouchTest {
                 }
             }
         });
+    }
+
+    /** Android's touch slop of the view in pixels, and the number of pixels in a logical pixel. */
+    private static float[] slopAndDensity(ActivityScenario<WebViewTestActivity> scenario) {
+        float[] slopAndDensity = new float[2];
+        scenario.onActivity(activity -> {
+            WebView view = activity.getWebView();
+            slopAndDensity[0] = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
+            slopAndDensity[1] = view.getResources().getDisplayMetrics().density;
+        });
+        return slopAndDensity;
+    }
+
+    /**
+     * A touch whose finger slides sideways from where it lands, as far as Android's touch slop of the view plus the
+     * given number of logical pixels, and lifts there.
+     */
+    private static float[][] slide(ActivityScenario<WebViewTestActivity> scenario, float pastTheSlop) {
+        float[] slopAndDensity = slopAndDensity(scenario);
+        float distance = slopAndDensity[0] + pastTheSlop * slopAndDensity[1];
+        return new float[][] {{0, 0}, {distance / 2, 0}, {distance, 0}, {distance, 0}};
     }
 
     /**
@@ -265,6 +288,25 @@ public class WebViewTouchTest {
     public void testNoClickWhenTheFingerGoesAwayAndComesBack() throws Throwable {
         ActivityScenario<WebViewTestActivity> scenario = loadPage("touchmove");
         moveFinger(scenario, AWAY_AND_BACK);
+        assertAfterTouches(scenario, 1, "clicks", "0");
+    }
+
+    /**
+     * A finger that slides less than Android's touch slop taps, as in the rest of the device. A headset has a larger
+     * slop than a phone, as its ray moves a little while the trigger is pressed. The margin of a logical pixel and a
+     * half covers the rounding of the positions.
+     */
+    @Test
+    public void testTapThatSlidesWithinTheTouchSlopClicks() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = loadPage(null);
+        moveFinger(scenario, slide(scenario, -1.5f));
+        assertAfterTouches(scenario, 1, "clicks", "1");
+    }
+
+    @Test
+    public void testNoClickWhenTheFingerSlidesPastTheTouchSlop() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = loadPage(null);
+        moveFinger(scenario, slide(scenario, 2));
         assertAfterTouches(scenario, 1, "clicks", "0");
     }
 
