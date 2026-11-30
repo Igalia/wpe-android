@@ -237,4 +237,8 @@ void wpe_input_method_context_android_delete_surrounding(
 {
     g_return_if_fail(WPE_IS_INPUT_METHOD_CONTEXT_ANDROID(context));
     g_signal_emit_by_name(context, "delete-surrounding", offset, count);
+    // InputConnection keeps the composing text across a deletion, but WebKit removes the composition before
+    // deleting, as text-input-v3 orders it. Send the preedit again, as the text-input-v3 contexts do.
+    if (context->preeditText && *context->preeditText)
+        g_signal_emit_by_name(context, "preedit-changed");
 }
