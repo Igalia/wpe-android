@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Fetches the benchmarks that train WebKit's PGO profile (docs/pgo.md) at pinned revisions into build/pgo/www, and
+adds to each a script from tools/pgo/hooks that starts it and posts its score to tools/pgo/train.
+
+Each benchmark is downloaded again only when its revision or its hook changes.
+"""
+
+import argparse
+import hashlib
+import os
+import shutil
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HOOKS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks")
+WWW_DIR = os.path.join(ROOT_DIR, "build", "pgo", "www")
+HOOK_FILE = "pgo-hook.js"
+STAMP_FILE = ".pgo-stamp"
+
+# Directory under build/pgo/www: GitHub repository, commit, directory of the benchmark in the repository, hook.
+BENCHMARKS = {
+    # Speedometer 3.1 (release/3.1).
+    "Speedometer3": ("WebKit/Speedometer", "1386415be8fef2f6b6bbdbe1828872471c5d802a", ".", "speedometer3.js"),
+    # JetStream 2.2 (branch JetStream2.2).
+    "JetStream2": ("WebKit/JetStream", "332d8ee1e4d5c40d9492c56f6865e64a9525ee9f", ".", "jetstream2.js"),
+    # MotionMark 1.3.1 (tag release/MotionMark1.3.1).
+    "MotionMark": ("WebKit/MotionMark", "be2a5fea89b6ef411b053ebeb95a6302b3dc0ecb", "MotionMark", "motionmark.js"),
+}
+
+
+def stop(message):
+    sys.exit("fetch-benchmarks: %s" % message)
+
+
+def stamp_of(repository, commit, directory, hook):
+    with open(os.path.join(HOOKS_DIR, hook), "rb") as f:
+        return "%s %s %s %s\n" % (repository, commit, directory, hashlib.sha256(f.read()).hexdigest())
+
+
+def fetch(name, repository, commit, directory, hook):
+    target = os.path.join(WWW_DIR, name)
+    stamp = stamp_of(repository, commit, directory, hook)
+    stamp_path = os.path.join(target, STAMP_FILE)
+    if os.path.exists(stamp_path):
+        with open(stamp_path) as f:
+            if f.read() == stamp:
+                print("%s: up to date (%s)" % (name, commit[:10]))
+                return
+
+    url = "https://github.com/%s/archive/%s.tar.gz" % (repository, commit)
+    print("%s: %s" % (name, url))
+    os.makedirs(WWW_DIR, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=WWW_DIR) as temporary:
+        archive = os.path.join(temporary, "archive.tar.gz")
+        urllib.request.urlretrieve(url, archive)
+        with tarfile.open(archive) as tar:
+            tar.extractall(temporary, filter="data")
+        # GitHub archives hold one top-level directory, <repository name>-<commit>.
+        extracted = os.path.normpath(os.path.join(temporary, "%s-%s" % (repository.split("/")[1], commit), directory))
+        if not os.path.isdir(extracted):
+            stop("%s does not have the expected directory %s" % (url, os.path.relpath(extracted, temporary)))
+
+        index = os.path.join(extracted, "index.html")
+        with open(index) as f:
+            html = f.read()
+        if html.count("</body>") != 1:
+            stop("cannot find where to add the hook in %s's index.html" % name)
+        html = html.replace("</body>", '<script src="%s"></script>\n</body>' % HOOK_FILE)
+        with open(index, "w") as f:
+            f.write(html)
+        shutil.copyfile(os.path.join(HOOKS_DIR, hook), os.path.join(extracted, HOOK_FILE))
+        with open(os.path.join(extracted, STAMP_FILE), "w") as f:
+            f.write(stamp)
+
+        shutil.rmtree(target, ignore_errors=True)
+        os.rename(extracted, target)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.parse_args()
+    for name, (repository, commit, directory, hook) in BENCHMARKS.items():
+        fetch(name, repository, commit, directory, hook)
+    print(WWW_DIR)
+
+
+if __name__ == "__main__":
+    main()

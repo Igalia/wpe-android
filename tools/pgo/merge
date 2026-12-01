@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Merges the raw profiles of tools/pgo/train runs into the PGO profile of a WebKit package version (docs/pgo.md):
+wpewebkit-android-<arch>-<version>.profdata.xz, to publish next to the packages, and a .json that says how it was
+made.
+
+The merge uses the llvm-profdata of the NDK in gradle/libs.versions.toml, which is the NDK that builds WebKit: a
+newer llvm-profdata can write a profile its compiler cannot read. The merged profile must have counts in each of
+the processes (UI, web, network) and in Skia, or the code that has none would be optimized as never run.
+"""
+
+import argparse
+import json
+import lzma
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from hashlib import sha256
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ABI_TO_ARCH = {"arm64-v8a": "arm64", "x86_64": "x86_64"}
+
+# Code that only runs in one process or library (mangled-name fragments): each must have run.
+REQUIRED_CODE = {
+    "UI process (WebKit::WebPageProxy)": re.compile(r"WebKit12WebPageProxy"),
+    "web process (WebCore::Document)": re.compile(r"WebCore8Document"),
+    "network process (WebKit::NetworkResourceLoader)": re.compile(r"WebKit21NetworkResourceLoader"),
+    "Skia (skgpu::ganesh)": re.compile(r"5skgpu6ganesh"),
+}
+
+
+def stop(message):
+    sys.exit("merge: %s" % message)
+
+
+def sdk_dir():
+    for variable in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        if os.environ.get(variable):
+            return os.environ[variable]
+    properties = os.path.join(ROOT_DIR, "local.properties")
+    if os.path.exists(properties):
+        with open(properties) as f:
+            for line in f:
+                if line.startswith("sdk.dir="):
+                    return line.split("=", 1)[1].strip()
+    stop("cannot find the Android SDK: set ANDROID_HOME")
+
+
+def llvm_profdata():
+    with open(os.path.join(ROOT_DIR, "gradle", "libs.versions.toml")) as f:
+        match = re.search(r'^android-ndk\s*=\s*"([^"]+)"', f.read(), re.M)
+    if not match:
+        stop("cannot find the NDK version in gradle/libs.versions.toml")
+    tool = os.path.join(sdk_dir(), "ndk", match.group(1), "toolchains", "llvm", "prebuilt", "linux-x86_64", "bin",
+                        "llvm-profdata")
+    if not os.path.exists(tool):
+        stop("no %s: install NDK %s" % (tool, match.group(1)))
+    return tool
+
+
+def count_functions(profdata, profile):
+    output = subprocess.run([profdata, "show", "--all-functions", "--counts", profile], stdout=subprocess.PIPE,
+                            check=True, text=True).stdout
+    name, total, executed = None, 0, 0
+    required = {code: 0 for code in REQUIRED_CODE}
+    for line in output.splitlines():
+        if line.startswith("  ") and not line.startswith("    ") and line.endswith(":"):
+            name = line.strip()[:-1]
+        elif line.startswith("    Block counts:") and name:
+            # IR profiles have no function count: a function ran if any of its counters is not zero.
+            ran = any(c.strip() not in ("", "0") for c in line.split("[", 1)[1].rstrip("]").split(","))
+            total += 1
+            executed += ran
+            if ran:
+                for code, pattern in REQUIRED_CODE.items():
+                    if pattern.search(name):
+                        required[code] += 1
+    return total, executed, required
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("runs", nargs="+", help="Directories of tools/pgo/train runs")
+    parser.add_argument("--version", required=True, help="The version of the instrumented packages, e.g. 2.55.0.12")
+    parser.add_argument("-w", "--workloads", help="Comma-separated workloads to merge (default: all)")
+    parser.add_argument("--weight", action="append", default=[], metavar="WORKLOAD=N",
+                        help="Weight of a workload's counts (default: 1)")
+    parser.add_argument("-o", "--output", default=os.path.join(ROOT_DIR, "build", "pgo"),
+                        help="Output directory (default: %(default)s)")
+    args = parser.parse_args()
+
+    weights = {}
+    for weight in args.weight:
+        workload, _, value = weight.partition("=")
+        if not value.isdigit() or int(value) < 1:
+            stop("bad --weight %s" % weight)
+        weights[workload] = int(value)
+    selected = args.workloads.split(",") if args.workloads else None
+
+    trainings, inputs, arch, build_id = [], [], None, None
+    for run in args.runs:
+        with open(os.path.join(run, "train.json")) as f:
+            training = json.load(f)
+        trainings.append(training)
+        run_arch = ABI_TO_ARCH.get(training["device"]["abi"], training["device"]["abi"])
+        if arch not in (None, run_arch) or build_id not in (None, training["webkit"]["build_id"]):
+            stop("%s trained another library or architecture than the other runs" % run)
+        arch, build_id = run_arch, training["webkit"]["build_id"]
+        for workload in training["workloads"]:
+            name = workload["workload"]
+            if selected and name not in selected:
+                continue
+            directory = os.path.join(run, name)
+            for raw in sorted(os.listdir(directory)):
+                if raw.endswith(".profraw"):
+                    inputs.append("--weighted-input=%d,%s" % (weights.get(name, 1), os.path.join(directory, raw)))
+    if not inputs:
+        stop("no raw profiles to merge")
+
+    profdata = llvm_profdata()
+    name = "wpewebkit-android-%s-%s.profdata" % (arch, args.version)
+    os.makedirs(args.output, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.output) as temporary:
+        merged = os.path.join(temporary, name)
+        print("Merging %d raw profiles with %s" % (len(inputs), profdata), flush=True)
+        subprocess.run([profdata, "merge", "-o", merged] + inputs, check=True)
+        total, executed, required = count_functions(profdata, merged)
+        print("%d of %d functions ran" % (executed, total))
+        for code, count in required.items():
+            print("  %s: %d functions ran" % (code, count))
+        missing = [code for code, count in required.items() if not count]
+        if missing:
+            stop("no counts for %s: some process did not write its profile" % ", ".join(missing))
+
+        archive = os.path.join(args.output, name + ".xz")
+        with open(merged, "rb") as source, lzma.open(archive, "wb", preset=6) as target:
+            shutil.copyfileobj(source, target, 1 << 20)
+        # The profile itself stays too: bootstrap.py --pgo-profile takes it, to try it before publishing it.
+        profile = os.path.join(args.output, name)
+        os.replace(merged, profile)
+        with open(archive, "rb") as f:
+            digest = sha256(f.read()).hexdigest()
+        version = subprocess.run([profdata, "--version"], stdout=subprocess.PIPE, text=True).stdout.strip()
+        metadata = {
+            "version": args.version,
+            "arch": arch,
+            "instrumented_library_build_id": build_id,
+            "llvm_profdata": version.splitlines()[-1] if version else None,
+            "workloads": selected or sorted({w["workload"] for t in trainings for w in t["workloads"]}),
+            "weights": weights,
+            "functions": total,
+            "functions_ran": executed,
+            "required_code_functions_ran": required,
+            "profdata_xz_sha256": digest,
+            "trainings": trainings,
+        }
+        with open(os.path.join(args.output, "wpewebkit-android-%s-%s.json" % (arch, args.version)), "w") as f:
+            json.dump(metadata, f, indent=2)
+
+    print("%s: %.1f MB, sha256 %s" % (archive, os.path.getsize(archive) / 1e6, digest))
+    print("To try it first: tools/scripts/bootstrap.py -a %s --build --pgo-profile %s" % (arch, profile))
+    print("Publish it and its .json with cerbero's upload.py, then pin the uploaded file in recipes/wpewebkit.recipe:")
+    print("    Architecture.%s: ('https://wpewebkit.org/android/bootstrap/%s/<uploaded file name>', '%s')," % (
+        arch.upper(), args.version, digest))
+
+
+if __name__ == "__main__":
+    main()
