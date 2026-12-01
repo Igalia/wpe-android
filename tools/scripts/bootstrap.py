@@ -74,6 +74,7 @@ import shutil
 import subprocess
 import sys
 import fileinput
+import hashlib
 from pathlib import Path
 from textwrap import dedent
 from urllib.request import urlretrieve
@@ -87,8 +88,10 @@ class Bootstrap:
     _cerbero_branch = "main"
 
     _packages_url_template = "https://wpewebkit.org/android/bootstrap/{version}/{filename}"
-    _devel_package_name_template = "wpewebkit-android-{arch}-{version}.tar.xz"
-    _runtime_package_name_template = "wpewebkit-android-{arch}-{version}-runtime.tar.xz"
+    _devel_package_name_template = "{name}-android-{arch}-{version}.tar.xz"
+    _runtime_package_name_template = "{name}-android-{arch}-{version}-runtime.tar.xz"
+    # The packages of a WebKit built to train a PGO profile (docs/pgo.md) are only published for these.
+    _pgo_generate_package_archs = ["arm64"]
 
     # These are the libraries that the native runtime libraries link with and that are required during build
     # time. These libraries go into the `imported` folder and cannot go into the `jniLibs`
@@ -124,10 +127,26 @@ class Bootstrap:
         self._build = args["build"] if "build" in args else False
         self._debug = args["debug"] if "debug" in args else False
         self._wrapper = args["wrapper"] if "wrapper" in args else False
+        self._packages_dir = args["packages"] if "packages" in args else None
+        self._pgo_generate = args["pgo_generate"] if "pgo_generate" in args else False
+        self._pgo_profile = args["pgo_profile"] if "pgo_profile" in args else None
 
         if self._external_cerbero_build_path:
             self._external_cerbero_build_path = os.path.realpath(self._external_cerbero_build_path)
             self._build = False
+        if self._packages_dir:
+            self._packages_dir = os.path.realpath(self._packages_dir)
+        if self._pgo_profile and self._pgo_profile != "none":
+            self._pgo_profile = os.path.realpath(self._pgo_profile)
+
+        # Cerbero names the packages it builds "wpewebkit" whatever the build was; the published packages of an
+        # instrumented WebKit are "wpewebkit-pgogen".
+        self._package_name = "wpewebkit"
+        if self._pgo_generate and not self._build and not self._external_cerbero_build_path:
+            if self._arch in self._pgo_generate_package_archs:
+                self._package_name = "wpewebkit-pgogen"
+            else:
+                print(f"There are no packages of an instrumented WebKit for {self._arch}: using the normal ones")
 
         self._project_root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
         self._project_build_dir = os.path.join(self._project_root_dir, "build")
@@ -152,6 +171,12 @@ class Bootstrap:
                     "GI_TYPELIB_PATH", "GST_PLUGIN_PATH_1_0",
                     "XDG_DATA_DIRS", "MANPATH", "LD_RUN_PATH"):
             env.pop(var, None)
+        # The wpewebkit recipe reads the PGO mode for each architecture from the environment.
+        pgo_variable = f"WPEWEBKIT_PGO_{self._arch.upper()}"
+        if self._pgo_generate:
+            env[pgo_variable] = "generate"
+        elif self._pgo_profile:
+            env[pgo_variable] = self._pgo_profile
         return env
 
     def _get_package_version(self, package_name):
@@ -180,10 +205,35 @@ class Bootstrap:
         urlretrieve(url, target, report)
         print(f"\r\x1B[J  {url} - done")
 
+    def _devel_package_name(self, version):
+        return self._devel_package_name_template.format(name=self._package_name, arch=self._arch, version=version)
+
+    def _runtime_package_name(self, version):
+        return self._runtime_package_name_template.format(name=self._package_name, arch=self._arch, version=version)
+
     def download_all_packages(self, version):
         print("Downloading packages...")
-        self._download_package(version, self._devel_package_name_template.format(arch=self._arch, version=version))
-        self._download_package(version, self._runtime_package_name_template.format(arch=self._arch, version=version))
+        self._download_package(version, self._devel_package_name(version))
+        self._download_package(version, self._runtime_package_name(version))
+
+    def copy_all_packages_from_directory(self):
+        print(f"Copying packages from {self._packages_dir}...")
+        pattern = re.compile(re.escape(f"{self._package_name}-android-{self._arch}-") + r"(\d[\d.]*\d)\.tar\.xz")
+        versions = [m.group(1) for m in map(pattern.fullmatch, os.listdir(self._packages_dir)) if m]
+        if len(versions) != 1:
+            raise Exception(f"Expected the packages of one version of {self._package_name} for {self._arch} in "
+                            f"{self._packages_dir}, found {len(versions)}")
+        version = versions[0]
+
+        os.makedirs(self._project_build_dir, exist_ok=True)
+        for filename in [self._devel_package_name(version), self._runtime_package_name(version)]:
+            src = os.path.join(self._packages_dir, filename)
+            if not os.path.exists(src):
+                raise Exception(f"Unable to find package {src}")
+            print(f"Copying {src} into {self._project_build_dir}")
+            shutil.copyfile(src, os.path.join(self._project_build_dir, filename))
+
+        return version
 
     def copy_all_packages_from_external_cerbero_build(self):
         if not self._external_cerbero_build_path:
@@ -199,10 +249,7 @@ class Bootstrap:
                                  self._project_build_dir]) == self._project_build_dir:
             return version
 
-        filenames = [
-            self._devel_package_name_template.format(arch=self._arch, version=version),
-            self._runtime_package_name_template.format(arch=self._arch, version=version)
-        ]
+        filenames = [self._devel_package_name(version), self._runtime_package_name(version)]
 
         os.makedirs(self._project_build_dir, exist_ok=True)
         for filename in filenames:
@@ -302,12 +349,32 @@ class Bootstrap:
         print("Building dependencies with Cerbero...")
 
         os.makedirs(self._project_build_dir, exist_ok=True)
+        # Cerbero rebuilds a recipe when the recipe changes, not when the environment does: rebuild WebKit when
+        # its PGO mode or profile differs from the last build's, or the package would hold the library of the
+        # other one. A profile trained again under the same name counts as another one.
+        env = self._cerbero_env()
+        pgo_mode = env.get(f"WPEWEBKIT_PGO_{self._arch.upper()}", "")
+        if pgo_mode not in ("generate", "none") and os.path.isfile(pgo_mode):
+            with open(pgo_mode, "rb") as f:
+                pgo_mode += " sha256 " + hashlib.sha256(f.read()).hexdigest()
+        pgo_mode_stamp = os.path.join(self._project_build_dir, f".wpewebkit-pgo-mode-{self._arch}")
+        last_pgo_mode = ""
+        if os.path.exists(pgo_mode_stamp):
+            with open(pgo_mode_stamp) as f:
+                last_pgo_mode = f.read()
         try:
+            if pgo_mode != last_pgo_mode:
+                print(f"Rebuilding WebKit for PGO mode '{pgo_mode or 'default'}'...")
+                # buildone builds WebKit alone, without the recipes it depends on, which a new build directory
+                # has not built yet.
+                subprocess.check_call(self._cerbero_command_args + ["build-deps", "wpewebkit"], env=env)
+                subprocess.check_call(self._cerbero_command_args + ["buildone", "wpewebkit"], env=env)
             subprocess.check_call(self._cerbero_command_args +
-                                  ["package", "-o", self._project_build_dir, "-f", "wpewebkit"],
-                                  env=self._cerbero_env())
+                                  ["package", "-o", self._project_build_dir, "-f", "wpewebkit"], env=env)
         except subprocess.CalledProcessError as e:
             sys.exit(e)
+        with open(pgo_mode_stamp, "w") as f:
+            f.write(pgo_mode)
         return self._get_package_version("wpewebkit")
 
     def extract_deps(self, version):
@@ -316,13 +383,11 @@ class Bootstrap:
         shutil.rmtree(self._sysroot_dir, True)
         os.makedirs(self._sysroot_dir)
 
-        devel_file_path = os.path.join(self._project_build_dir,
-                                       self._devel_package_name_template.format(arch=self._arch, version=version))
+        devel_file_path = os.path.join(self._project_build_dir, self._devel_package_name(version))
         subprocess.check_call(["tar", "xf", devel_file_path, "-C", self._sysroot_dir, "include", "lib/glib-2.0",
                               "share/gst-android/ndk-build/GStreamer.java", "share/gst-android/ndk-build/androidmedia"])
 
-        runtime_file_path = os.path.join(self._project_build_dir,
-                                         self._runtime_package_name_template.format(arch=self._arch, version=version))
+        runtime_file_path = os.path.join(self._project_build_dir, self._runtime_package_name(version))
         subprocess.check_call(["tar", "xf", runtime_file_path, "-C", self._sysroot_dir, "lib", "share"])
 
     def _copy_headers(self, target_dir):
@@ -568,6 +633,8 @@ class Bootstrap:
         elif self._build:
             self.ensure_cerbero()
             version = self.build_deps()
+        elif self._packages_dir:
+            version = self.copy_all_packages_from_directory()
         else:
             self.download_all_packages(version)
         self.extract_deps(version)
@@ -590,6 +657,16 @@ if __name__ == "__main__":
                         help="Build dependencies from sources using Cerbero (ignored if --cerbero is specified)")
     parser.add_argument("-d", "--debug", required=False, action="store_true",
                         help="Build the binaries with debug symbols (ignored if --build is not specified)")
+    parser.add_argument("-p", "--packages", metavar="path", required=False,
+                        help="Path to a directory with the packages to use, e.g. the artifacts of a Cerbero CI run "
+                             "(ignored if using --cerbero or --build)")
+    pgo_group = parser.add_mutually_exclusive_group()
+    pgo_group.add_argument("--pgo-generate", required=False, action="store_true",
+                           help="Use a WebKit built to train a PGO profile (see docs/pgo.md): its packages are "
+                                "downloaded (arm64 only) or taken from --packages, or built with --build")
+    pgo_group.add_argument("--pgo-profile", metavar="path", required=False,
+                           help="Build WebKit with this PGO profile (a merged .profdata), or 'none' for no profile, "
+                                "instead of the profile the recipe pins (ignored if --build is not specified)")
     parser.add_argument("-w", "--wrapper", required=False, action="store_true",
                         help="Create Android wrapper script "
                              "(see: https://developer.android.com/ndk/guides/wrap-script, "
