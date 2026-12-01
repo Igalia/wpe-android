@@ -111,6 +111,9 @@ For example, device debug build dependencies can be generated using
 ./tools/scripts/bootstrap.py --build --debug --arch=arm64
 ```
 
+The arm64 WPEWebKit is optimized with a profile trained on a device once Cerbero's recipe pins one. To make an app
+that trains a profile, pass `--pgo-generate`; see [docs/pgo.md](docs/pgo.md).
+
 ## Android tools
 
 ### 1. NDK installation and initial setup
