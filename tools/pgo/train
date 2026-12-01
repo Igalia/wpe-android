@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Trains WebKit's PGO profile on an Android device (docs/pgo.md): runs benchmarks in an app built with the
+instrumented packages (bootstrap.py --pgo-generate) and pulls the raw profiles the app's processes write.
+
+Each workload runs in a fresh session of the app: the script clears files/pgo in the app's data directory (which
+also tells the app to write profiles there), opens the workload's page, waits for its score, stops the app and
+copies files/pgo into <output>/<workload>/. The pages come from build/pgo/www (tools/pgo/fetch-benchmarks), served
+by this script to the device over `adb reverse`, so the device needs no network. Merge the result with
+tools/pgo/merge.
+
+While it runs, the device stays awake and in portrait; its settings are restored at the end.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import zipfile
+from datetime import datetime, timezone
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+WWW_DIR = os.path.join(ROOT_DIR, "build", "pgo", "www")
+DEFAULT_PACKAGE = "org.wpewebkit.tools.minibrowser"
+PROFILE_DIR = "files/pgo"
+
+# Workload: page (with {label}), seconds to wait for its score. A workload that times out keeps its profile: the
+# counts of what ran are still valid.
+WORKLOADS = {
+    "sp3": ("Speedometer3/index.html?startAutomatically&iterationCount=3&label={label}", 25 * 60),
+    "js2": ("JetStream2/index.html?label={label}", 10 * 60),
+    "mm": ("MotionMark/index.html?label={label}", 15 * 60),
+}
+DEFAULT_WORKLOADS = ["sp3", "js2", "mm"]
+
+# The settings the script changes: (namespace, key, value during training).
+SETTINGS = [
+    ("global", "stay_on_while_plugged_in", "7"),
+    ("system", "accelerometer_rotation", "0"),
+    ("system", "user_rotation", "0"),
+]
+
+
+def stop(message):
+    sys.exit("train: %s" % message)
+
+
+def log(message):
+    print("%s %s" % (time.strftime("%H:%M:%S"), message), flush=True)
+
+
+class Device:
+    def __init__(self, serial, package):
+        self.adb = ["adb"] + (["-s", serial] if serial else [])
+        self.package = package
+
+    def run(self, *args, check=True):
+        result = subprocess.run(self.adb + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if check and result.returncode != 0:
+            stop("adb %s failed: %s" % (" ".join(args), result.stdout.decode(errors="replace").strip()))
+        return result.stdout.decode(errors="replace").strip()
+
+    def shell(self, *args, check=True):
+        # adb joins the arguments into one command line for the device's shell: quote them for it.
+        return self.run("shell", " ".join(shlex.quote(a) for a in args), check=check)
+
+    def run_as(self, *args, check=True):
+        return self.shell("run-as", self.package, *args, check=check)
+
+
+class Results:
+    """What the benchmark pages post: their scores, by label."""
+
+    def __init__(self):
+        self.condition = threading.Condition()
+        self.scores = {}
+
+    def add(self, payload):
+        with self.condition:
+            self.scores[payload.get("label")] = payload
+            self.condition.notify_all()
+
+    def wait(self, label, timeout):
+        with self.condition:
+            self.condition.wait_for(lambda: label in self.scores, timeout)
+            return self.scores.get(label)
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, results, *args, **kwargs):
+        self.results = results
+        super().__init__(*args, directory=WWW_DIR, **kwargs)
+
+    def log_message(self, format, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        try:
+            payload = json.loads(self.rfile.read(length))
+        except ValueError:
+            self.send_error(400)
+            return
+        if self.path == "/result":
+            log("%s: %s %s" % (payload.get("label"), payload.get("benchmark"), payload.get("score")))
+            self.results.add(payload)
+        elif self.path == "/event":
+            log("%s: %s %s" % (payload.get("label"), payload.get("event"),
+                               {k: v for k, v in payload.items() if k not in ("label", "event")}))
+        self.send_response(204)
+        self.end_headers()
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def build_id(elf):
+    # The GNU build ID note: what ties a profile to the instrumented library that wrote it.
+    output = subprocess.run(["readelf", "-n", elf], stdout=subprocess.PIPE, check=True).stdout.decode()
+    for line in output.splitlines():
+        if "Build ID:" in line:
+            return line.split("Build ID:")[1].strip()
+    return None
+
+
+def installed_apk(device, output):
+    paths = [line[len("package:"):] for line in device.shell("pm", "path", device.package).splitlines()
+             if line.startswith("package:")]
+    base = next((p for p in paths if p.endswith("/base.apk")), None)
+    if not base:
+        stop("%s is not installed" % device.package)
+    apk = os.path.join(output, "base.apk")
+    device.run("pull", base, apk)
+    return apk
+
+
+def describe_webkit(apk, abi, output):
+    with zipfile.ZipFile(apk) as z:
+        name = "lib/%s/libWPEWebKit-2.0.so" % abi
+        if name not in z.namelist():
+            stop("the app has no %s" % name)
+        with tempfile.TemporaryDirectory(dir=output) as temporary:
+            library = z.extract(name, temporary)
+            return {"libWPEWebKit": name, "build_id": build_id(library), "size": os.path.getsize(library)}
+
+
+def run_workload(device, results, port, run_name, workload, output):
+    page, timeout = WORKLOADS[workload]
+    label = "%s-%s" % (run_name, workload)
+    url = "http://127.0.0.1:%d/%s" % (port, page.format(label=label))
+
+    device.shell("am", "force-stop", device.package)
+    device.run_as("rm", "-rf", PROFILE_DIR)
+    device.run_as("mkdir", "-p", PROFILE_DIR)
+    device.run("logcat", "-c")
+    device.shell("input", "keyevent", "KEYCODE_WAKEUP")
+    log("%s: %s" % (workload, url))
+    started = time.monotonic()
+    device.shell("am", "start", "-a", "android.intent.action.VIEW", "-d", url, device.package)
+    result = results.wait(label, timeout)
+    seconds = round(time.monotonic() - started)
+    if not result:
+        log("%s: no score after %d s, keeping the profile of what ran" % (workload, seconds))
+
+    with open(os.path.join(output, "%s-end.png" % workload), "wb") as f:
+        f.write(subprocess.run(device.adb + ["exec-out", "screencap", "-p"], stdout=subprocess.PIPE).stdout)
+    processes = [line.split()[-1] for line in device.shell("ps", "-A", "-o", "NAME").splitlines()
+                 if line.split() and line.split()[-1].startswith(device.package)]
+    device.shell("am", "force-stop", device.package)
+    time.sleep(2)
+
+    directory = os.path.join(output, workload)
+    os.makedirs(directory, exist_ok=True)
+    archive = os.path.join(output, "%s.tar" % workload)
+    with open(archive, "wb") as f:
+        # One argument: exec-out hands it to the device's shell as is.
+        subprocess.run(device.adb + ["exec-out", "run-as %s tar cf - -C %s ." % (device.package, PROFILE_DIR)],
+                       stdout=f, check=True)
+    with tarfile.open(archive) as tar:
+        tar.extractall(directory, filter="data")
+    os.remove(archive)
+    raw_profiles = sorted(n for n in os.listdir(directory) if n.endswith(".profraw"))
+
+    with open(os.path.join(output, "%s-logcat.txt" % workload), "w") as f:
+        f.write(device.run("logcat", "-d", check=False))
+    crash = device.run("logcat", "-d", "-b", "crash", check=False)
+    with open(os.path.join(output, "%s-crash.txt" % workload), "w") as f:
+        f.write(crash)
+
+    summary = {
+        "workload": workload,
+        "url": url,
+        "seconds": seconds,
+        "score": result.get("score") if result else None,
+        "benchmark": result.get("benchmark") if result else None,
+        "processes": processes,
+        "raw_profiles": len(raw_profiles),
+        "raw_profile_bytes": sum(os.path.getsize(os.path.join(directory, n)) for n in raw_profiles),
+        "crash_log_lines": len(crash.splitlines()),
+    }
+    log("%s: %d raw profiles (%.0f MB) from %s; crash log lines: %d" % (
+        workload, summary["raw_profiles"], summary["raw_profile_bytes"] / 1e6, ", ".join(processes) or "no process",
+        summary["crash_log_lines"]))
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("-s", "--serial", help="The device to use (default: ANDROID_SERIAL, or the only one)")
+    parser.add_argument("--package", default=DEFAULT_PACKAGE, help="The app (default: %(default)s)")
+    parser.add_argument("--apk", help="Install this APK first (adb install -r)")
+    parser.add_argument("-w", "--workloads", default=",".join(DEFAULT_WORKLOADS),
+                        help="Comma-separated, among %s (default: %%(default)s)" % ", ".join(WORKLOADS))
+    parser.add_argument("-o", "--output", default=os.path.join(ROOT_DIR, "build", "pgo", "training"),
+                        help="Where the training run goes (default: %(default)s/<date>)")
+    parser.add_argument("--port", type=int, default=8131, help="Port of the page server (default: %(default)s)")
+    args = parser.parse_args()
+
+    workloads = args.workloads.split(",")
+    unknown = [w for w in workloads if w not in WORKLOADS]
+    if unknown:
+        stop("unknown workloads: %s" % ", ".join(unknown))
+    if not os.path.isdir(WWW_DIR):
+        stop("no benchmarks in %s: run tools/pgo/fetch-benchmarks" % WWW_DIR)
+
+    run_name = datetime.now().strftime("%Y%m%d-%H%M%S")
+    output = os.path.join(args.output, run_name)
+    os.makedirs(output)
+    device = Device(args.serial or os.environ.get("ANDROID_SERIAL"), args.package)
+
+    if args.apk:
+        log("installing %s" % args.apk)
+        device.run("install", "-r", args.apk)
+    abi = device.shell("getprop", "ro.product.cpu.abi")
+    if device.run_as("true", check=False):
+        stop("cannot run-as %s: training needs a debuggable build of the app" % device.package)
+    apk = installed_apk(device, output)
+    if args.apk and sha256_of(apk) != sha256_of(args.apk):
+        stop("the installed app is not %s" % args.apk)
+    webkit = describe_webkit(apk, abi, output)
+    metadata = {
+        "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "device": {key: device.shell("getprop", prop) for key, prop in [
+            ("model", "ro.product.model"), ("fingerprint", "ro.build.fingerprint"), ("abi", "ro.product.cpu.abi"),
+            ("soc", "ro.soc.model")]},
+        "package": device.package,
+        "apk_sha256": sha256_of(apk),
+        "webkit": webkit,
+        "workloads": [],
+    }
+    os.remove(apk)
+    log("%s on %s (%s), libWPEWebKit build ID %s" % (device.package, metadata["device"]["model"], abi,
+                                                     webkit["build_id"]))
+
+    results = Results()
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), partial(Handler, results))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    saved_settings = [(namespace, key, device.shell("settings", "get", namespace, key))
+                      for namespace, key, _ in SETTINGS]
+    try:
+        for namespace, key, value in SETTINGS:
+            device.shell("settings", "put", namespace, key, value)
+        device.run("reverse", "tcp:%d" % args.port, "tcp:%d" % args.port)
+        for workload in workloads:
+            summary = run_workload(device, results, args.port, run_name, workload, output)
+            metadata["workloads"].append(summary)
+            if summary["raw_profiles"] == 0:
+                stop("the app wrote no profile: is its WebKit instrumented (bootstrap.py --pgo-generate)?")
+    finally:
+        device.run_as("rm", "-rf", PROFILE_DIR, check=False)
+        device.run("reverse", "--remove", "tcp:%d" % args.port, check=False)
+        for namespace, key, value in saved_settings:
+            if value == "null":
+                device.shell("settings", "delete", namespace, key, check=False)
+            else:
+                device.shell("settings", "put", namespace, key, value, check=False)
+        server.shutdown()
+        with open(os.path.join(output, "train.json"), "w") as f:
+            json.dump(metadata, f, indent=2)
+
+    log("done: %s" % output)
+    print("Next: tools/pgo/merge %s --version <package version>" % output)
+
+
+if __name__ == "__main__":
+    main()
