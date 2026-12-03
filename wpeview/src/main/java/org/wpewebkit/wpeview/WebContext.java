@@ -36,7 +36,9 @@ import org.wpewebkit.wpe.WebKitWebsiteDataManager;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -68,6 +70,17 @@ public class WebContext {
         default void onAutomationSessionEnded() {}
     }
 
+    /**
+     * Answers the requests for the addresses of a scheme of the app's own, which {@link #registerUriScheme}
+     * registered.
+     */
+    public interface UriSchemeHandler {
+        /**
+         * Called on the main thread for each request, which the app answers with {@link WPEUriSchemeRequest#respond}.
+         */
+        void onRequest(@NonNull WPEUriSchemeRequest request);
+    }
+
     private final WPEDisplay display;
     private final WebKitWebContext webContext;
     private final WebKitNetworkSession networkSession;
@@ -80,6 +93,7 @@ public class WebContext {
     // The pages made with the context and not destroyed yet, which destroy() destroys first.
     private final ArrayList<WebPage> pages = new ArrayList<>();
     private boolean destroyed;
+    private final Set<String> uriSchemes = new HashSet<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     // Whether the context ends when the last page made with it is destroyed, as the one that a WebView makes for itself
     // does, since the app did not make it, and its pages may outlive the view.
@@ -460,6 +474,42 @@ public class WebContext {
     public void setNotificationPermissions(@NonNull Collection<Uri> allowed, @NonNull Collection<Uri> denied) {
         checkUsable();
         webContext.setNotificationPermissions(notificationOrigins(allowed), notificationOrigins(denied));
+    }
+
+    /**
+     * Lets the app answer the addresses of {@code scheme}, a scheme of its own such as "app", in the pages of this
+     * context: {@code handler} gets each request for one, on the main thread, and the app answers it with
+     * {@link WPEUriSchemeRequest#respond}, at once or later, with the content and the headers of its choice.
+     *
+     * <p>Only pages of the scheme can open its addresses. A page of another scheme cannot load one, as a link, a frame,
+     * an image or a fetch, and a server cannot redirect to one: the app loads them itself, with {@link
+     * WebPage#loadUrl}.
+     *
+     * @throws IllegalArgumentException if {@code scheme} is not a scheme in lowercase, or is one that WebKit answers
+     *     itself, such as http, file or data.
+     * @throws IllegalStateException if called on a thread other than the main one, once the context is destroyed, or
+     *     for a scheme registered before.
+     */
+    public void registerUriScheme(@NonNull String scheme, @NonNull UriSchemeHandler handler) {
+        checkUsable();
+        Objects.requireNonNull(handler, "handler");
+        WebKitWebContext.checkUriScheme(scheme);
+        if (!uriSchemes.add(scheme))
+            throw new IllegalStateException("The scheme is registered already: " + scheme);
+        webContext.registerUriScheme(
+            scheme, request -> handler.onRequest(new WPEUriSchemeRequest(request, pageOf(request.getWebViewPtr()))));
+    }
+
+    // The page of the context whose web view has the pointer, or null for none.
+    @Nullable
+    private WebPage pageOf(long webViewPtr) {
+        if (webViewPtr == 0)
+            return null;
+        for (WebPage page : pages) {
+            if (page.webKitWebView.getNativePtr() == webViewPtr)
+                return page;
+        }
+        return null;
     }
 
     @NonNull

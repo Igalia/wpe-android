@@ -22,6 +22,7 @@
 #include "WPEViewAndroid.h"
 #include "WebKitDownloadBridge.h"
 #include "WebKitImageBitmap.h"
+#include "WebKitWebViewBridge.h"
 
 #include <algorithm>
 #include <array>
@@ -268,6 +269,11 @@ static constexpr size_t maxRecentPageIcons = 16;
 static WebKitWebViewBridge* webViewBridge(WebKitWebView* webView)
 {
     return static_cast<WebKitWebViewBridge*>(g_object_get_qdata(G_OBJECT(webView), webViewBridgeQuark()));
+}
+
+jlong webKitWebViewBridgePointer(WebKitWebView* webView)
+{
+    return webView ? reinterpret_cast<jlong>(webViewBridge(webView)) : 0;
 }
 
 class JNIWebKitWebViewEvalCallbackHolderCache final : public JNI::TypedClass<JNIWebKitWebViewEvalCallbackHolder> {
