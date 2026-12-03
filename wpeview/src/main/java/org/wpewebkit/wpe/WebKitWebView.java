@@ -348,6 +348,20 @@ public final class WebKitWebView {
         nativeEvaluateJavascript(mNativePtr, script, null, callback != null ? new EvalCallbackHolder(callback) : null);
     }
 
+    // Runs the body of an async function with the arguments in the isolated world worldName, without a user gesture.
+    // The callback gets the JSON of what its promise settles to.
+    public void callAsyncJavascriptFunction(@NonNull String body, @NonNull ScriptArguments arguments,
+                                            @NonNull String worldName, @Nullable EvalCallback callback) {
+        if (mNativePtr == 0) {
+            if (callback != null)
+                callback.onResult("null");
+            return;
+        }
+        nativeCallAsyncJavascriptFunction(mNativePtr, body, arguments.keys, arguments.kinds, arguments.strings,
+                                          arguments.numbers, worldName,
+                                          callback != null ? new EvalCallbackHolder(callback) : null);
+    }
+
     /**
      * Shows a warning in the console of the page, as its developers see it in the Web Inspector. The script that logs
      * it runs in a world of its own, so the scripts of the page neither see it nor change what it does.
@@ -943,6 +957,10 @@ public final class WebKitWebView {
                                               @NonNull SnapshotCallbackHolder callbackHolder);
     private native void nativeEvaluateJavascript(long nativePtr, String script, @Nullable String worldName,
                                                  @Nullable EvalCallbackHolder callbackHolder);
+    private native void nativeCallAsyncJavascriptFunction(long nativePtr, String body, String[] argumentKeys,
+                                                          int[] argumentKinds, String[] argumentStrings,
+                                                          double[] argumentNumbers, String worldName,
+                                                          @Nullable EvalCallbackHolder callbackHolder);
     private native void nativeScriptDialogAnswer(long nativePtr, long dialogId, boolean confirm, @Nullable String text);
     private native void nativeTerminateWebProcess(long nativePtr);
     private native byte[] nativeSaveState(long nativePtr);
