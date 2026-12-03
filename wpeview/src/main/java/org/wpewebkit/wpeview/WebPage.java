@@ -36,6 +36,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.UiThread;
 
 import org.wpewebkit.wpe.LocalNetworkAccess;
+import org.wpewebkit.wpe.ScriptArguments;
 import org.wpewebkit.wpe.WPEDisplay;
 import org.wpewebkit.wpe.WPEInputMethodContext;
 import org.wpewebkit.wpe.WPERuntime;
@@ -739,11 +740,69 @@ public final class WebPage {
     /**
      * Runs a script in the page and gives its result to {@code callback}, if any, on the main thread, as a JSON value.
      * Does nothing once the page is destroyed: the script does not run, and the callback is not called.
+     *
+     * <p>The script runs as a user gesture, as if the user had tapped the page: {@link #callAsyncJavascriptFunction}
+     * runs one that does not.
      */
     public void evaluateJavascript(@NonNull String script, @Nullable JavascriptCallback callback) {
         checkThread();
         if (!destroyed)
             webKitWebView.evaluateJavascript(script, callback != null ? callback::onResult : null);
+    }
+
+    /**
+     * Runs {@code body} as the body of an async function in the script world named {@code worldName}, and gives what
+     * the function returns, once its promise settles, to {@code callback}, if any, on the main thread, as a JSON value:
+     * "null" if it returns nothing, throws or rejects, and also if the page leaves its document before. Does nothing
+     * once the page is destroyed: the script does not run, and no callback is called, not even that of a function
+     * that still awaited.
+     *
+     * <p>A world shares the document of the page but has globals of its own: the scripts of the page can neither reach
+     * them nor change the built in objects that the app's scripts use, and scripts in other worlds cannot either. A
+     * world lasts only while scripts run in it: scripts that run at the same time share its globals, but a script that
+     * runs once the others ended may find none of those they set, so each script brings what it needs. The app picks
+     * the names of its worlds.
+     *
+     * <p>Unlike {@link #evaluateJavascript}, the script runs as the page's own scripts do, not as a user gesture: the
+     * page gets none of what only a user gesture allows, such as opening a window, and does not count as one the user
+     * interacted with, which would let it ask for confirmation when the user leaves it. So a script that the app runs
+     * on its own, such as a check after each load, changes nothing for the page.
+     */
+    public void callAsyncJavascriptFunction(@NonNull String body, @NonNull String worldName,
+                                            @Nullable JavascriptCallback callback) {
+        callAsyncJavascriptFunction(body, ScriptArguments.NONE, worldName, callback);
+    }
+
+    /**
+     * Runs {@code body} as {@link #callAsyncJavascriptFunction(String, String, JavascriptCallback)} does, with the
+     * {@code arguments} as variables of the function, named after their keys, so that the body needs no values written
+     * into it. Each value is a string; a number, which the function gets as a JavaScript number; or a map with string
+     * keys and such values, which it gets as an object. For example, {@code Map.of("site", Map.of("name", "Example"))}
+     * lets the body read {@code site.name}. The names of the variables are made of ASCII letters, digits, "_" and "$",
+     * do not start with a digit, and are not reserved words of JavaScript, such as "class" or "await".
+     *
+     * @throws IllegalArgumentException if a key of {@code arguments} is not such a name, a key of a map in them is not
+     *     a string, a value is of another kind, such as a boolean, a list or null, which WebKit does not pass to the
+     *     function, a key or a string holds a null character, which WebKit does not pass either, or a map holds itself.
+     */
+    public void callAsyncJavascriptFunction(@NonNull String body, @NonNull Map<String, ?> arguments,
+                                            @NonNull String worldName, @Nullable JavascriptCallback callback) {
+        checkThread();
+        callAsyncJavascriptFunction(body, ScriptArguments.of(arguments), worldName, callback);
+    }
+
+    void callAsyncJavascriptFunction(@NonNull String body, @NonNull ScriptArguments arguments,
+                                     @NonNull String worldName, @Nullable JavascriptCallback callback) {
+        checkThread();
+        Objects.requireNonNull(body, "body");
+        Objects.requireNonNull(worldName, "worldName");
+        if (destroyed)
+            return;
+        // WebKit may still answer a function that awaited when the page was destroyed.
+        webKitWebView.callAsyncJavascriptFunction(body, arguments, worldName, callback == null ? null : result -> {
+            if (!destroyed)
+                callback.onResult(result);
+        });
     }
 
     /**

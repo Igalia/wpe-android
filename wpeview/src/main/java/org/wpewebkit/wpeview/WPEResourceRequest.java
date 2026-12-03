@@ -43,7 +43,8 @@ public interface WPEResourceRequest {
     /**
      * Gets whether the request comes from something the user did in the page, such as tapping a link, rather than
      * from the page by itself, such as a script that changes the address on its own. Scripts that the app runs with
-     * {@link WebView#evaluateJavascript} count as user gestures. Not known, and false, for the requests of
+     * {@link WebView#evaluateJavascript} count as user gestures, and those it runs with
+     * {@link WebView#callAsyncJavascriptFunction} do not. Not known, and false, for the requests of
      * {@link WebViewClient#onReceivedError} and {@link WebViewClient#onReceivedHttpError}.
      *
      * @return whether the request comes from a user gesture.

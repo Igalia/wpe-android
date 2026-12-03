@@ -105,9 +105,10 @@ public final class WPEDownload {
     /**
      * Whether something the user did in the page started the download, such as tapping a link, rather than the page
      * by itself, such as a script that runs as the page loads, or a frame. Loads that the app asks for, with
-     * {@link WebView#loadUrl}, and scripts that it runs with {@link WebView#evaluateJavascript} count as user gestures,
-     * as do the redirects of the server that follow them, and so do the downloads that the app asks for. An app may
-     * ask the user before it saves a download that the page started by itself.
+     * {@link WebView#loadUrl}, and scripts that it runs with {@link WebView#evaluateJavascript}, but not with
+     * {@link WebView#callAsyncJavascriptFunction}, count as user gestures, as do the redirects of the server that
+     * follow them, and so do the downloads that the app asks for. An app may ask the user before it saves a download
+     * that the page started by itself.
      *
      * <p>True is only given when a user gesture surely started the download, so that an app may save it without
      * asking. A download that the user started may count as the page's: when the page itself also went to its address,

@@ -62,6 +62,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.UiThread;
 
 import org.wpewebkit.R;
+import org.wpewebkit.wpe.ScriptArguments;
 import org.wpewebkit.wpe.WPEDisplay;
 import org.wpewebkit.wpe.WPEEventType;
 import org.wpewebkit.wpe.WPEInputHints;
@@ -77,6 +78,8 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.util.Collections;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -1173,6 +1176,32 @@ public class WebView extends FrameLayout {
         WebPage target = pageFor("evaluateJavascript");
         if (target != null)
             target.evaluateJavascript(script, callback);
+    }
+
+    /**
+     * Runs {@code body} as the body of an async function in the script world named {@code worldName}, without a user
+     * gesture, and gives its result to {@code callback}, if any, as {@link WebPage#callAsyncJavascriptFunction} does.
+     * Does nothing while the view shows no page, or once its page is destroyed: the script does not run, and the
+     * callback is not called.
+     */
+    public void callAsyncJavascriptFunction(@NonNull String body, @NonNull String worldName,
+                                            @Nullable JavascriptCallback callback) {
+        callAsyncJavascriptFunction(body, Collections.emptyMap(), worldName, callback);
+    }
+
+    /**
+     * Runs {@code body} with the {@code arguments} as variables of the function, as
+     * {@link WebPage#callAsyncJavascriptFunction(String, Map, String, JavascriptCallback)} does. Does nothing while the
+     * view shows no page, or once its page is destroyed.
+     *
+     * @throws IllegalArgumentException as that method does, also while the view shows no page.
+     */
+    public void callAsyncJavascriptFunction(@NonNull String body, @NonNull Map<String, ?> arguments,
+                                            @NonNull String worldName, @Nullable JavascriptCallback callback) {
+        ScriptArguments scriptArguments = ScriptArguments.of(arguments);
+        WebPage target = pageFor("callAsyncJavascriptFunction");
+        if (target != null)
+            target.callAsyncJavascriptFunction(body, scriptArguments, worldName, callback);
     }
 
     /**

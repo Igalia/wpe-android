@@ -396,6 +396,9 @@ public:
                 "nativeSetBackgroundColor", nativeSetBackgroundColor),
             JNI::NativeMethod<void(jlong, jstring, jstring, JNIWebKitWebViewEvalCallbackHolder)>(
                 "nativeEvaluateJavascript", nativeEvaluateJavascript),
+            JNI::NativeMethod<void(jlong, jstring, jstringArray, jintArray, jstringArray, jdoubleArray, jstring,
+                JNIWebKitWebViewEvalCallbackHolder)>(
+                "nativeCallAsyncJavascriptFunction", nativeCallAsyncJavascriptFunction),
             JNI::NativeMethod<void(jlong, jint, jint, jint, JNIWebKitWebViewSnapshotCallbackHolder)>(
                 "nativeCaptureSnapshot", nativeCaptureSnapshot),
             JNI::NativeMethod<void(jlong, jlong, jboolean, jstring)>(
@@ -518,6 +521,7 @@ private:
     static void endDocumentNotifications(WebKitWebViewBridge* bridge);
     static void dropNotifications(WebKitWebViewBridge* bridge);
     static void onEvalJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData);
+    static void onCallAsyncJavascriptFunctionReady(GObject* object, GAsyncResult* result, gpointer userData);
     static void onCaptureSnapshotReady(GObject* object, GAsyncResult* result, gpointer userData);
     static void rememberPageIcons(WebKitWebViewBridge* bridge, const char* uri, WebKitImageList* icons);
     static bool clearPageIcons(WebKitWebViewBridge* bridge);
@@ -552,6 +556,9 @@ private:
         JNIEnv*, jobject, jlong nativePtr, jfloat red, jfloat green, jfloat blue, jfloat alpha);
     static void nativeEvaluateJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring script, jstring worldName,
         JNIWebKitWebViewEvalCallbackHolder callbackHolder);
+    static void nativeCallAsyncJavascriptFunction(JNIEnv* env, jobject, jlong nativePtr, jstring body,
+        jstringArray argumentKeys, jintArray argumentKinds, jstringArray argumentStrings, jdoubleArray argumentNumbers,
+        jstring worldName, JNIWebKitWebViewEvalCallbackHolder callbackHolder);
     static void nativeCaptureSnapshot(JNIEnv* env, jobject, jlong nativePtr, jint region, jint maxWidth, jint maxHeight,
         JNIWebKitWebViewSnapshotCallbackHolder callbackHolder);
     static void nativeScriptDialogAnswer(
@@ -2017,30 +2024,35 @@ void JNIWebKitWebViewCache::dropNotifications(WebKitWebViewBridge* bridge)
     }
 }
 
+// Gives the callback the value of a script as JSON, or "null" when the script failed, threw or gave nothing.
+static void commitJavascriptResult(const JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>& holder, JSCValue* value)
+{
+    if (!holder)
+        return;
+    JNI::String resultStr("null");
+    if (value && !jsc_context_get_exception(jsc_value_get_context(value)) && !jsc_value_is_null(value)
+        && !jsc_value_is_undefined(value)) {
+        g_autofree gchar* strValue = jsc_value_to_json(value, 0);
+        resultStr = JNI::String(strValue);
+    }
+    getJNIWebKitWebViewEvalCallbackHolderCache().onResult(holder.get(), static_cast<jstring>(resultStr));
+}
+
 void JNIWebKitWebViewCache::onEvalJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData)
 {
     std::unique_ptr<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>> holder(
         static_cast<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>*>(userData));
-    auto* webView = WEBKIT_WEB_VIEW(object);
+    g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
+    commitJavascriptResult(*holder, value);
+}
 
-    g_autoptr(GError) error = nullptr;
-    g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(webView, result, &error);
-    if (!value) {
-        if (*holder) {
-            auto jNull = JNI::String("null");
-            getJNIWebKitWebViewEvalCallbackHolderCache().onResult(holder->get(), static_cast<jstring>(jNull));
-        }
-        return;
-    }
-
-    JSCException* exception = jsc_context_get_exception(jsc_value_get_context(value));
-    JNI::String resultStr("null");
-    if (!exception && !jsc_value_is_null(value) && !jsc_value_is_undefined(value)) {
-        g_autofree gchar* strValue = jsc_value_to_json(value, 0);
-        resultStr = JNI::String(strValue);
-    }
-    if (*holder)
-        getJNIWebKitWebViewEvalCallbackHolderCache().onResult(holder->get(), static_cast<jstring>(resultStr));
+void JNIWebKitWebViewCache::onCallAsyncJavascriptFunctionReady(GObject* object, GAsyncResult* result, gpointer userData)
+{
+    std::unique_ptr<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>> holder(
+        static_cast<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>*>(userData));
+    g_autoptr(JSCValue) value
+        = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
+    commitJavascriptResult(*holder, value);
 }
 
 jlong JNIWebKitWebViewCache::nativeInit(JNIEnv* env, jobject jniWebView, jlong displayPtr, jlong contextPtr,
@@ -2258,6 +2270,131 @@ void JNIWebKitWebViewCache::nativeEvaluateJavascript(JNIEnv* env, jobject, jlong
     auto world = worldString.getContent();
     webkit_web_view_evaluate_javascript(bridge->m_webView, JNI::String(script).getContent().get(), -1, world.get(),
         nullptr, nullptr, holder ? onEvalJavascriptReady : nullptr, holder);
+}
+
+namespace {
+
+    // Builds WebKit's dictionary of the arguments of a function from the arrays that ScriptArguments flattens them
+    // into, in the order of a walk through them: each value has its key, its kind, and its string or number, and a map,
+    // whose number is that of its entries, is followed by them.
+    class ScriptArgumentsBuilder {
+    public:
+        // The kinds of ScriptArguments.
+        enum Kind : jint {
+            String = 0,
+            Number = 1,
+            Map = 2
+        };
+
+        ScriptArgumentsBuilder(
+            JNIEnv* env, jstringArray keys, jintArray kinds, jstringArray strings, jdoubleArray numbers)
+            : m_env(env)
+            , m_kindsArray(kinds)
+            , m_numbersArray(numbers)
+            , m_keys(JNI::ObjectArray<jstring>(keys).getReadOnlyContent())
+            , m_kinds(m_kindsArray.getReadOnlyContent())
+            , m_strings(JNI::ObjectArray<jstring>(strings).getReadOnlyContent())
+            , m_numbers(m_numbersArray.getReadOnlyContent())
+        {
+        }
+
+        // A floating reference, or null for no arguments, or nothing if the arrays do not hold arguments.
+        std::optional<GVariant*> build()
+        {
+            const size_t size = m_kinds.getSize();
+            if (m_keys.getSize() != size || m_strings.getSize() != size || m_numbers.getSize() != size)
+                return std::nullopt;
+            if (!size)
+                return nullptr;
+            // A map in a map is a dictionary entry whose value is a variant that holds it.
+            GVariantBuilder builder;
+            g_variant_builder_init(&builder, G_VARIANT_TYPE_VARDICT);
+            // For each map being built, from the outermost one, the number of its entries still to add.
+            std::vector<size_t> remaining {std::numeric_limits<size_t>::max()};
+            for (size_t index = 0; index < size; index++) {
+                while (remaining.back() == 0)
+                    closeMap(builder, remaining);
+                remaining.back()--;
+                // The references hold the strings while they are read.
+                const auto keyString = m_keys[index];
+                const auto string = m_strings[index];
+                if (!keyString || (m_kinds[index] == String && !string)) {
+                    g_variant_builder_clear(&builder);
+                    return std::nullopt;
+                }
+                // GVariant takes standard UTF-8 alone, which GetStringUTFChars does not give for every string.
+                const std::string key = JNI::toUTF8(m_env, keyString.get());
+                switch (m_kinds[index]) {
+                case String:
+                    g_variant_builder_add(
+                        &builder, "{sv}", key.c_str(), g_variant_new_string(JNI::toUTF8(m_env, string.get()).c_str()));
+                    break;
+                case Number:
+                    g_variant_builder_add(&builder, "{sv}", key.c_str(), g_variant_new_double(m_numbers[index]));
+                    break;
+                case Map:
+                    g_variant_builder_open(&builder, G_VARIANT_TYPE("{sv}"));
+                    g_variant_builder_add(&builder, "s", key.c_str());
+                    g_variant_builder_open(&builder, G_VARIANT_TYPE_VARIANT);
+                    g_variant_builder_open(&builder, G_VARIANT_TYPE_VARDICT);
+                    remaining.push_back(static_cast<size_t>(m_numbers[index]));
+                    break;
+                default:
+                    g_variant_builder_clear(&builder);
+                    return std::nullopt;
+                }
+            }
+            while (remaining.size() > 1)
+                closeMap(builder, remaining);
+            return g_variant_builder_end(&builder);
+        }
+
+    private:
+        static void closeMap(GVariantBuilder& builder, std::vector<size_t>& remaining)
+        {
+            g_variant_builder_close(&builder);
+            g_variant_builder_close(&builder);
+            g_variant_builder_close(&builder);
+            remaining.pop_back();
+        }
+
+        JNIEnv* m_env;
+        // The spans of the elements of scalar arrays need their arrays to outlive them.
+        const JNI::ScalarArray<jint> m_kindsArray;
+        const JNI::ScalarArray<jdouble> m_numbersArray;
+        JNI::ConstObjectSpan<jstring> m_keys;
+        JNI::ConstScalarSpan<jint> m_kinds;
+        JNI::ConstObjectSpan<jstring> m_strings;
+        JNI::ConstScalarSpan<jdouble> m_numbers;
+    };
+
+} // namespace
+
+// The body runs as an async function in the isolated world, without a user gesture, as the scripts of the page run.
+void JNIWebKitWebViewCache::nativeCallAsyncJavascriptFunction(JNIEnv* env, jobject, jlong nativePtr, jstring body,
+    jstringArray argumentKeys, jintArray argumentKinds, jstringArray argumentStrings, jdoubleArray argumentNumbers,
+    jstring worldName, JNIWebKitWebViewEvalCallbackHolder callbackHolder)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    auto* holder
+        = callbackHolder ? new JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>(env, callbackHolder) : nullptr;
+    const auto arguments
+        = ScriptArgumentsBuilder(env, argumentKeys, argumentKinds, argumentStrings, argumentNumbers).build();
+    // WebKit reads the arguments before it returns, and takes no reference of its own.
+    g_autoptr(GVariant) ownedArguments = arguments && *arguments ? g_variant_ref_sink(*arguments) : nullptr;
+    // WebKit runs a function without a world name in the main world, which the function must never run in.
+    if (!body || !worldName || !arguments) {
+        if (holder) {
+            commitJavascriptResult(*holder, nullptr);
+            delete holder;
+        }
+        return;
+    }
+    // With its length, as the body may hold a null character.
+    const std::string source = JNI::toUTF8(env, body);
+    webkit_web_view_call_async_javascript_function_without_user_gesture(bridge->m_webView, source.c_str(),
+        static_cast<gssize>(source.size()), ownedArguments, JNI::toUTF8(env, worldName).c_str(), nullptr, nullptr,
+        holder ? onCallAsyncJavascriptFunctionReady : nullptr, holder);
 }
 
 // Converts the request's pixels into a Java-allocated bitmap, scaled down to fit the request's limits. Returns null
