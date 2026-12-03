@@ -25,6 +25,10 @@ import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -50,8 +54,58 @@ public final class WebKitWebContext {
         void onGeolocationHighAccuracyChanged(boolean highAccuracy);
     }
 
+    /** Answers the requests for the addresses of a scheme that the app registered, on the main thread. */
+    public interface UriSchemeHandler {
+        void onRequest(@NonNull UriSchemeRequest request);
+    }
+
+    /**
+     * A request for an address of a scheme that the app answers, which holds WebKit's request until its answer, or
+     * until the context is destroyed.
+     */
+    public static final class UriSchemeRequest {
+        private final AtomicLong requestPtr;
+        private final String uri;
+        // Those of the context that wait for their answer, on the main thread.
+        private final Set<UriSchemeRequest> pending;
+
+        UriSchemeRequest(long requestPtr, @NonNull String uri, @NonNull Set<UriSchemeRequest> pending) {
+            this.requestPtr = new AtomicLong(requestPtr);
+            this.uri = uri;
+            this.pending = pending;
+            pending.add(this);
+        }
+
+        public @NonNull String getUri() { return uri; }
+
+        /** Answers on the main thread, from any thread. The first answer to get there counts. */
+        public void respond(@NonNull String mimeType, int statusCode, @NonNull String[] headerNames,
+                            @NonNull String[] headerValues, @NonNull byte[] body) {
+            MainLooperDispatcher.post(() -> {
+                long ptr = take();
+                if (ptr != 0)
+                    nativeRespondToUriSchemeRequest(ptr, mimeType, statusCode, headerNames, headerValues, body);
+            });
+        }
+
+        // The load fails, unless the request was answered: as cancelled once the context goes, as a failed load
+        // otherwise. On the main thread.
+        void fail(boolean cancelled) {
+            long ptr = take();
+            if (ptr != 0)
+                nativeFailUriSchemeRequest(ptr, cancelled);
+        }
+
+        private long take() {
+            pending.remove(this);
+            return requestPtr.getAndSet(0);
+        }
+    }
+
     private long mNativePtr = 0;
     public long getNativePtr() { return mNativePtr; }
+    private final HashMap<String, UriSchemeHandler> uriSchemeHandlers = new HashMap<>();
+    private final Set<UriSchemeRequest> pendingRequests = new HashSet<>();
     private @Nullable Client client;
     private @Nullable GeolocationListener geolocationListener;
 
@@ -65,6 +119,8 @@ public final class WebKitWebContext {
     }
 
     public void destroy() {
+        for (UriSchemeRequest request : new ArrayList<>(pendingRequests))
+            request.fail(true);
         if (mNativePtr != 0) {
             PreferredLanguages.remove(this);
             nativeDestroy(mNativePtr);
@@ -185,6 +241,33 @@ public final class WebKitWebContext {
             nativeSetNotificationPermissions(mNativePtr, allowed, denied);
     }
 
+    /**
+     * Has the handler answer the addresses of the scheme, which WebKit registers once per context, as display
+     * isolated: only pages of the scheme may open its addresses.
+     */
+    public void registerUriScheme(@NonNull String scheme, @NonNull UriSchemeHandler handler) {
+        if (mNativePtr != 0 && uriSchemeHandlers.putIfAbsent(scheme, handler) == null)
+            nativeRegisterUriScheme(mNativePtr, scheme);
+    }
+
+    // The request is the handler's to answer. One that it leaves unanswered as it throws fails, before the exception
+    // goes on.
+    @Keep
+    private void onUriSchemeRequest(long requestPtr, @NonNull String scheme, @NonNull String uri) {
+        UriSchemeRequest request = new UriSchemeRequest(requestPtr, uri, pendingRequests);
+        UriSchemeHandler handler = uriSchemeHandlers.get(scheme);
+        if (handler == null) {
+            request.fail(false);
+            return;
+        }
+        try {
+            handler.onRequest(request);
+        } catch (RuntimeException | Error throwable) {
+            request.fail(false);
+            throw throwable;
+        }
+    }
+
     private native long nativeInit(boolean automationMode);
     private native void nativeDestroy(long nativePtr);
     private native boolean nativeIsAutomationMode(long nativePtr);
@@ -195,4 +278,9 @@ public final class WebKitWebContext {
                                                         double heading, double speed, long timeSeconds);
     private native void nativeGeolocationFailed(long nativePtr, String message);
     private native void nativeSetNotificationPermissions(long nativePtr, String[] allowed, String[] denied);
+    private native void nativeRegisterUriScheme(long nativePtr, String scheme);
+    // Not private, as UriSchemeRequest calls them.
+    static native void nativeRespondToUriSchemeRequest(long requestPtr, String mimeType, int statusCode,
+                                                       String[] headerNames, String[] headerValues, byte[] body);
+    static native void nativeFailUriSchemeRequest(long requestPtr, boolean cancelled);
 }

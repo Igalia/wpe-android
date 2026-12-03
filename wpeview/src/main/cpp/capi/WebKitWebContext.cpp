@@ -20,12 +20,23 @@
 #include "JNIMappings.h"
 #include "Logging.h"
 
+#include <algorithm>
 #include <cmath>
+#include <libsoup/soup.h>
+#include <vector>
 #include <wpe/webkit.h>
 
 DECLARE_JNI_CLASS_SIGNATURE(JNIWebKitWebContext, "org/wpewebkit/wpe/WebKitWebContext");
 
 namespace WebKit {
+
+struct WebKitWebContextBridge;
+
+// A scheme that the app answers. WebKit keeps its handler until the context ends, which may be after the bridge goes,
+// while web views still hold the context: the bridge then lets go of it, and its later requests fail.
+struct UriSchemeHandler {
+    WebKitWebContextBridge* bridge;
+};
 
 struct WebKitWebContextBridge {
     explicit WebKitWebContextBridge(WebKitWebContext* context)
@@ -41,6 +52,8 @@ struct WebKitWebContextBridge {
             g_signal_handler_disconnect(m_context, m_automationSignalId);
         disconnectAutomationSession();
         g_weak_ref_clear(&m_automationSession);
+        for (auto* handler : m_uriSchemeHandlers)
+            handler->bridge = nullptr;
         g_object_unref(m_context);
     }
 
@@ -63,6 +76,8 @@ struct WebKitWebContextBridge {
     gulong m_automationSignalId {0};
     gulong m_createWebViewSignalId {0};
     gulong m_willCloseSignalId {0};
+    // Valid while the bridge holds the context, which ends their life.
+    std::vector<UriSchemeHandler*> m_uriSchemeHandlers;
 };
 
 class JNIWebKitWebContextCache final : public JNI::TypedClass<JNIWebKitWebContext> {
@@ -74,6 +89,7 @@ public:
         , m_onGeolocationStart(getMethod<void(jboolean)>("onGeolocationStart"))
         , m_onGeolocationStop(getMethod<void()>("onGeolocationStop"))
         , m_onGeolocationHighAccuracyChanged(getMethod<void(jboolean)>("onGeolocationHighAccuracyChanged"))
+        , m_onUriSchemeRequest(getMethod<void(jlong, jstring, jstring)>("onUriSchemeRequest"))
     {
         registerNativeMethods(JNI::NativeMethod<jlong(jboolean)>("nativeInit", nativeInit),
             JNI::NativeMethod<void(jlong)>("nativeDestroy", nativeDestroy),
@@ -84,7 +100,11 @@ public:
                 "nativeUpdateGeolocationPosition", nativeUpdateGeolocationPosition),
             JNI::NativeMethod<void(jlong, jstring)>("nativeGeolocationFailed", nativeGeolocationFailed),
             JNI::NativeMethod<void(jlong, jstringArray, jstringArray)>(
-                "nativeSetNotificationPermissions", nativeSetNotificationPermissions));
+                "nativeSetNotificationPermissions", nativeSetNotificationPermissions),
+            JNI::NativeMethod<void(jlong, jstring)>("nativeRegisterUriScheme", nativeRegisterUriScheme),
+            JNI::NativeMethod<void(jlong, jstring, jint, jstringArray, jstringArray, jbyteArray)>(
+                "nativeRespondToUriSchemeRequest", nativeRespondToUriSchemeRequest),
+            JNI::NativeMethod<void(jlong, jboolean)>("nativeFailUriSchemeRequest", nativeFailUriSchemeRequest));
     }
 
     WebKitWebView* invokeCreateWebKitWebViewForAutomation(JNIWebKitWebContext javaContext) const;
@@ -97,6 +117,7 @@ private:
     static gboolean onGeolocationStart(WebKitGeolocationManager* manager, WebKitWebContextBridge* bridge);
     static void onGeolocationStop(WebKitGeolocationManager*, WebKitWebContextBridge* bridge);
     static void onGeolocationHighAccuracyChanged(GObject* manager, GParamSpec*, WebKitWebContextBridge* bridge);
+    static void onUriSchemeRequest(WebKitURISchemeRequest* request, gpointer userData);
 
     static jlong nativeInit(JNIEnv* env, jobject jniContext, jboolean automationMode);
     static void nativeDestroy(JNIEnv*, jobject, jlong nativePtr);
@@ -109,6 +130,10 @@ private:
     static void nativeGeolocationFailed(JNIEnv*, jobject, jlong nativePtr, jstring message);
     static void nativeSetNotificationPermissions(
         JNIEnv*, jobject, jlong nativePtr, jstringArray allowedArray, jstringArray deniedArray);
+    static void nativeRegisterUriScheme(JNIEnv*, jobject, jlong nativePtr, jstring scheme);
+    static void nativeRespondToUriSchemeRequest(JNIEnv* env, jobject, jlong requestPtr, jstring mimeType,
+        jint statusCode, jstringArray headerNames, jstringArray headerValues, jbyteArray body);
+    static void nativeFailUriSchemeRequest(JNIEnv*, jobject, jlong requestPtr, jboolean cancelled);
 
     const JNI::Method<jlong()>
         m_invokeCreateWebKitWebViewForAutomation; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
@@ -118,6 +143,8 @@ private:
     const JNI::Method<void()> m_onGeolocationStop; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
     const JNI::Method<void(jboolean)>
         m_onGeolocationHighAccuracyChanged; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
+    const JNI::Method<void(jlong, jstring, jstring)>
+        m_onUriSchemeRequest; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
 };
 
 static const JNIWebKitWebContextCache& getJNIWebKitWebContextCache()
@@ -296,6 +323,98 @@ void JNIWebKitWebContextCache::nativeSetNotificationPermissions(
         JNI::from_jlong<WebKitWebContextBridge>(nativePtr)->m_context, allowed, denied);
     g_list_free_full(allowed, reinterpret_cast<GDestroyNotify>(webkit_security_origin_unref));
     g_list_free_full(denied, reinterpret_cast<GDestroyNotify>(webkit_security_origin_unref));
+}
+
+// A cancelled load ends without an error page and without onReceivedError, as when the page loads another address:
+// that of a request whose context goes. A request that the app could not answer fails as a load does.
+static void failUriSchemeRequest(WebKitURISchemeRequest* request, bool cancelled)
+{
+    g_autoptr(GError) error = cancelled
+        ? g_error_new_literal(G_IO_ERROR, G_IO_ERROR_CANCELLED, "The context of the page was destroyed")
+        : g_error_new_literal(G_IO_ERROR, G_IO_ERROR_FAILED, "The app could not answer");
+    webkit_uri_scheme_request_finish_error(request, error);
+}
+
+// Java holds a reference to the request until it answers or fails it, which nativeRespondToUriSchemeRequest() or
+// nativeFailUriSchemeRequest() releases. It fails it when the handler throws, and when the context is destroyed.
+void JNIWebKitWebContextCache::onUriSchemeRequest(WebKitURISchemeRequest* request, gpointer userData)
+{
+    auto* bridge = static_cast<UriSchemeHandler*>(userData)->bridge;
+    if (!bridge) {
+        failUriSchemeRequest(request, true);
+        return;
+    }
+    g_object_ref(request);
+    auto jScheme = JNI::String(webkit_uri_scheme_request_get_scheme(request));
+    auto jUri = JNI::String(webkit_uri_scheme_request_get_uri(request));
+    getJNIWebKitWebContextCache().m_onUriSchemeRequest.invoke(bridge->m_javaRef.get(), reinterpret_cast<jlong>(request),
+        static_cast<jstring>(jScheme), static_cast<jstring>(jUri));
+}
+
+// Display isolated: only pages of the scheme may open its addresses, so that web pages can reach none.
+void JNIWebKitWebContextCache::nativeRegisterUriScheme(JNIEnv*, jobject, jlong nativePtr, jstring scheme)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebContextBridge>(nativePtr);
+    auto javaScheme = JNI::String(scheme);
+    auto content = javaScheme.getContent();
+    auto* handler = new UriSchemeHandler {bridge};
+    bridge->m_uriSchemeHandlers.push_back(handler);
+    webkit_security_manager_register_uri_scheme_as_display_isolated(
+        webkit_web_context_get_security_manager(bridge->m_context), content.get());
+    // WebKit destroys at once a handler that it refuses, as for a scheme that it registered already.
+    webkit_web_context_register_uri_scheme(
+        bridge->m_context, content.get(), onUriSchemeRequest, handler, [](gpointer data) {
+            auto* handler = static_cast<UriSchemeHandler*>(data);
+            if (handler->bridge) {
+                auto& handlers = handler->bridge->m_uriSchemeHandlers;
+                handlers.erase(std::remove(handlers.begin(), handlers.end(), handler), handlers.end());
+            }
+            delete handler;
+        });
+}
+
+// WebKit drops the answer of a request whose load ended.
+void JNIWebKitWebContextCache::nativeRespondToUriSchemeRequest(JNIEnv* env, jobject, jlong requestPtr, jstring mimeType,
+    jint statusCode, jstringArray headerNames, jstringArray headerValues, jbyteArray body)
+{
+    auto* request = reinterpret_cast<WebKitURISchemeRequest*>(requestPtr);
+    const jsize size = env->GetArrayLength(body);
+    auto* copy = static_cast<jbyte*>(g_malloc(size));
+    env->GetByteArrayRegion(body, 0, size, copy);
+    g_autoptr(GBytes) bytes = g_bytes_new_take(copy, size);
+    g_autoptr(GInputStream) stream = g_memory_input_stream_new_from_bytes(bytes);
+    g_autoptr(WebKitURISchemeResponse) response = webkit_uri_scheme_response_new(stream, size);
+
+    auto javaMimeType = JNI::String(mimeType);
+    auto mimeTypeContent = javaMimeType.getContent();
+    webkit_uri_scheme_response_set_content_type(response, mimeTypeContent.get());
+    // Without a reason phrase, WebKit gives the response the status 200.
+    if (statusCode != 200)
+        webkit_uri_scheme_response_set_status(response, statusCode, "");
+
+    auto* headers = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+    auto names = JNI::ObjectArray<jstring>(headerNames).getReadOnlyContent();
+    auto values = JNI::ObjectArray<jstring>(headerValues).getReadOnlyContent();
+    for (size_t i = 0; i < names.getSize() && i < values.getSize(); i++) {
+        // The JNI::Strings must outlive their contents, whose release uses the Java strings.
+        auto name = JNI::String(names[i]);
+        auto value = JNI::String(values[i]);
+        auto nameContent = name.getContent();
+        auto valueContent = value.getContent();
+        if (nameContent && valueContent)
+            soup_message_headers_append(headers, nameContent.get(), valueContent.get());
+    }
+    webkit_uri_scheme_response_set_http_headers(response, headers);
+
+    webkit_uri_scheme_request_finish_with_response(request, response);
+    g_object_unref(request);
+}
+
+void JNIWebKitWebContextCache::nativeFailUriSchemeRequest(JNIEnv*, jobject, jlong requestPtr, jboolean cancelled)
+{
+    auto* request = reinterpret_cast<WebKitURISchemeRequest*>(requestPtr);
+    failUriSchemeRequest(request, cancelled);
+    g_object_unref(request);
 }
 
 WebKitWebView* JNIWebKitWebContextCache::invokeCreateWebKitWebViewForAutomation(JNIWebKitWebContext javaContext) const
