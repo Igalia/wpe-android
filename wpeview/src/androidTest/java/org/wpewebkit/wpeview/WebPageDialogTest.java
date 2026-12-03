@@ -231,6 +231,34 @@ public class WebPageDialogTest {
         assertTrue("The message of the alert came back", activityHasWindowFocus());
     }
 
+    /**
+     * The warning that WPEView logs in the console when it cancels a dialog of a page that is not shown does not run as
+     * a user gesture: otherwise the page could get user activation by calling confirm() while hidden.
+     */
+    @Test
+    public void testCancelledDialogGivesNoUserActivation() throws Exception {
+        WebPageTestHelper.RecordingClient client = new WebPageTestHelper.RecordingClient();
+        WebPage page = newPage(context, client);
+        pages.add(page);
+        loadHtml(page, client,
+                 "<script>setTimeout(() => { document.title = String(confirm('Question')); }, 0)</script>");
+        assertEquals("true", call(page, "while (document.title !== 'false') "
+                                            + "await new Promise(resolve => setTimeout(resolve, 50));"
+                                            + "return true"));
+        // WPEView sends the warning as it answers confirm(), so before the first script gave its result, and scripts
+        // reach the page in order, so this one runs after the warning.
+        assertEquals("false", call(page, "return navigator.userActivation.hasBeenActive"));
+    }
+
+    // Runs a script without a user gesture: evaluate() would give the page user activation itself.
+    private static String call(WebPage page, String body) throws InterruptedException {
+        BlockingQueue<String> result = new LinkedBlockingQueue<>();
+        onMain(() -> page.callAsyncJavascriptFunction(body, "test", result::add));
+        String value = result.poll(WebPageTestHelper.TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        assertNotNull("The script gave no result: " + body, value);
+        return value;
+    }
+
     /** The app's chrome client takes the dialogs of a page with no view, and only its first answer counts. */
     @Test
     public void testChromeClientTakesTheDialogsOfAPageWithoutView() throws Exception {

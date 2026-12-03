@@ -345,7 +345,7 @@ public final class WebKitWebView {
             }
             return;
         }
-        nativeEvaluateJavascript(mNativePtr, script, null, callback != null ? new EvalCallbackHolder(callback) : null);
+        nativeEvaluateJavascript(mNativePtr, script, callback != null ? new EvalCallbackHolder(callback) : null);
     }
 
     // Runs the body of an async function in the isolated world worldName, without a user gesture. The callback gets the
@@ -363,12 +363,13 @@ public final class WebKitWebView {
 
     /**
      * Shows a warning in the console of the page, as its developers see it in the Web Inspector. The script that logs
-     * it runs in a world of its own, so the scripts of the page neither see it nor change what it does.
+     * it runs in a world of its own, so the scripts of the page neither see it nor change what it does, and not as a
+     * user gesture, so the page gets no user activation from it.
      */
     public void warnInConsole(@NonNull String message) {
         if (mNativePtr != 0)
-            nativeEvaluateJavascript(mNativePtr, "console.warn(" + JSONObject.quote(message) + ")", CONSOLE_WORLD,
-                                     null);
+            nativeCallAsyncJavascriptFunction(mNativePtr, "console.warn(" + JSONObject.quote(message) + ")",
+                                              CONSOLE_WORLD, null);
     }
 
     public void destroy() {
@@ -954,7 +955,7 @@ public final class WebKitWebView {
     private native void nativeSetBackgroundColor(long nativePtr, float red, float green, float blue, float alpha);
     private native void nativeCaptureSnapshot(long nativePtr, int region, int maxWidth, int maxHeight,
                                               @NonNull SnapshotCallbackHolder callbackHolder);
-    private native void nativeEvaluateJavascript(long nativePtr, String script, @Nullable String worldName,
+    private native void nativeEvaluateJavascript(long nativePtr, String script,
                                                  @Nullable EvalCallbackHolder callbackHolder);
     private native void nativeCallAsyncJavascriptFunction(long nativePtr, String body, String worldName,
                                                           @Nullable EvalCallbackHolder callbackHolder);
