@@ -739,11 +739,46 @@ public final class WebPage {
     /**
      * Runs a script in the page and gives its result to {@code callback}, if any, on the main thread, as a JSON value.
      * Does nothing once the page is destroyed: the script does not run, and the callback is not called.
+     *
+     * <p>The script runs as a user gesture, as if the user had tapped the page: {@link #callAsyncJavascriptFunction}
+     * runs one that does not.
      */
     public void evaluateJavascript(@NonNull String script, @Nullable JavascriptCallback callback) {
         checkThread();
         if (!destroyed)
             webKitWebView.evaluateJavascript(script, callback != null ? callback::onResult : null);
+    }
+
+    /**
+     * Runs {@code body} as the body of an async function in the script world named {@code worldName}, and gives what
+     * the function returns, once its promise settles, to {@code callback}, if any, on the main thread, as a JSON value:
+     * "null" if it returns nothing, throws or rejects, and also if the page leaves its document before. Does nothing
+     * once the page is destroyed: the script does not run, and no callback is called, not even that of a function
+     * that still awaited.
+     *
+     * <p>A world shares the document of the page but has globals of its own: the scripts of the page can neither reach
+     * them nor change the built in objects that the app's scripts use, and scripts in other worlds cannot either. A
+     * world lasts only while scripts run in it: scripts that run at the same time share its globals, but a script that
+     * runs once the others ended may find none of those they set, so each script brings what it needs. The app picks
+     * the names of its worlds.
+     *
+     * <p>Unlike {@link #evaluateJavascript}, the script runs as the page's own scripts do, not as a user gesture: the
+     * page gets none of what only a user gesture allows, such as opening a window, and does not count as one the user
+     * interacted with, which would let it ask for confirmation when the user leaves it. So a script that the app runs
+     * on its own, such as a check after each load, changes nothing for the page.
+     */
+    public void callAsyncJavascriptFunction(@NonNull String body, @NonNull String worldName,
+                                            @Nullable JavascriptCallback callback) {
+        checkThread();
+        Objects.requireNonNull(body, "body");
+        Objects.requireNonNull(worldName, "worldName");
+        if (destroyed)
+            return;
+        // WebKit may still answer a function that awaited when the page was destroyed.
+        webKitWebView.callAsyncJavascriptFunction(body, worldName, callback == null ? null : result -> {
+            if (!destroyed)
+                callback.onResult(result);
+        });
     }
 
     /**

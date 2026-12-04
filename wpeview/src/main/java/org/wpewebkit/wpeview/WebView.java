@@ -1176,6 +1176,19 @@ public class WebView extends FrameLayout {
     }
 
     /**
+     * Runs {@code body} as the body of an async function in the script world named {@code worldName}, without a user
+     * gesture, and gives its result to {@code callback}, if any, as {@link WebPage#callAsyncJavascriptFunction} does.
+     * Does nothing while the view shows no page, or once its page is destroyed: the script does not run, and the
+     * callback is not called.
+     */
+    public void callAsyncJavascriptFunction(@NonNull String body, @NonNull String worldName,
+                                            @Nullable JavascriptCallback callback) {
+        WebPage target = pageFor("callAsyncJavascriptFunction");
+        if (target != null)
+            target.callAsyncJavascriptFunction(body, worldName, callback);
+    }
+
+    /**
      * Searches the page for {@code text}, as {@link WebPage#findAllAsync} does: highlights the matches, selects the
      * first one and scrolls it into view, and gives {@code listener} the result, as {@link WebPage.FindListener} tells.
      * The search belongs to the page, and goes with it to another view. Does nothing while the view shows no page, or
