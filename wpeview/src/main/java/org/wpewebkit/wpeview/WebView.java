@@ -1944,9 +1944,10 @@ public class WebView extends FrameLayout {
             inputMethodManager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
     }
 
-    // WebKit ended the composition (a tap in the page, for instance) and kept its text. The input method still
-    // thinks it is composing and would send the whole word again with its next key, so restart it. The app's text
-    // input ends too, as its next composing text would type the words again. Package-private: called by the page.
+    // The composition ended and its text stays, as with a tap in the page or a paste of the keyboard. The input method
+    // still thinks it is composing and would send the whole word again with its next key, so restart it. The app's
+    // text input ends too, as its next composing text would type the words again. Visible to the package: the page and
+    // WPEInputConnection call it.
     void onImePreeditReset() {
         endTextInput();
         if (!isInputFieldFocused() || inputMethodManager == null)
@@ -2037,6 +2038,14 @@ public class WebView extends FrameLayout {
             return false;
         endTextInput();
         return true;
+    }
+
+    // Runs an editing command of WebKit, such as "Copy", for the input method. Visible to the package:
+    // WPEInputConnection calls it.
+    void executeEditingCommand(@NonNull String command) {
+        WebKitWebView webKitWebView = getInternalWebKitWebView();
+        if (webKitWebView != null)
+            webKitWebView.executeEditingCommand(command);
     }
 
     // The chrome client hears of the input type of the focused field in a later task, once the view is done with what

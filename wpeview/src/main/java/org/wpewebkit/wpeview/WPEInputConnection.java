@@ -25,6 +25,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.wpewebkit.wpe.WPEInputMethodContext;
+import org.wpewebkit.wpe.WPERuntime;
 
 /**
  * Bridges Android IME input to WebKit by translating BaseInputConnection callbacks into
@@ -115,6 +116,50 @@ public class WPEInputConnection extends BaseInputConnection {
      */
     private static int preeditCursorOffset(int length, int newCursorPosition) {
         return newCursorPosition > 0 ? length : 0;
+    }
+
+    // The Select all, Cut, Copy and Paste of the input method, as in the editing panel of a keyboard, run WebKit's
+    // commands, which use Android's clipboard. Cut and Paste change the text, so they end the app's own input, and
+    // they finish the composition first, which keeps the composing text as it is, before the change. The input method
+    // would still replace that text with its next key, so it starts again.
+    @Override
+    public boolean performContextMenuAction(int id) {
+        if (!isCurrent())
+            return false;
+        String command;
+        boolean changesText = true;
+        switch (id) {
+        case android.R.id.selectAll:
+            command = "SelectAll";
+            changesText = false;
+            break;
+        case android.R.id.copy:
+            command = "Copy";
+            changesText = false;
+            break;
+        case android.R.id.cut:
+            command = "Cut";
+            break;
+        case android.R.id.paste:
+            command = "Paste";
+            WPERuntime.getInstance().getDisplay().getClipboard().onPasteRequested();
+            break;
+        case android.R.id.pasteAsPlainText:
+            command = "PasteAsPlainText";
+            WPERuntime.getInstance().getDisplay().getClipboard().onPasteRequested();
+            break;
+        default:
+            return super.performContextMenuAction(id);
+        }
+        boolean wasComposing = false;
+        if (changesText) {
+            webView.onKeyboardEdit(true);
+            wasComposing = imContext.finishPreedit();
+        }
+        webView.executeEditingCommand(command);
+        if (wasComposing)
+            webView.onImePreeditReset();
+        return true;
     }
 
     @Override

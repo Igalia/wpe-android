@@ -134,7 +134,7 @@ public:
         registerNativeMethods(JNI::NativeMethod<void(jlong, jstring)>("nativeCommitText", nativeCommitText),
             JNI::NativeMethod<void(jlong, jint, jint)>("nativeDeleteSurrounding", nativeDeleteSurrounding),
             JNI::NativeMethod<void(jlong, jstring, jint)>("nativeSetPreedit", nativeSetPreedit),
-            JNI::NativeMethod<void(jlong)>("nativeFinishPreedit", nativeFinishPreedit),
+            JNI::NativeMethod<jboolean(jlong)>("nativeFinishPreedit", nativeFinishPreedit),
             JNI::NativeMethod<void(jlong, JNIWPEInputMethodContextListener)>("nativeSetListener", nativeSetListener),
             JNI::NativeMethod<jint(jlong)>("nativeGetInputPurpose", nativeGetInputPurpose),
             JNI::NativeMethod<jint(jlong)>("nativeGetInputHints", nativeGetInputHints),
@@ -156,9 +156,10 @@ private:
             utf8.c_str(), static_cast<unsigned int>(cursorOffset));
     }
 
-    static void nativeFinishPreedit(JNIEnv*, jobject, jlong nativePtr)
+    static jboolean nativeFinishPreedit(JNIEnv*, jobject, jlong nativePtr)
     {
-        wpe_input_method_context_android_finish_preedit(JNI::from_jlong<WPEInputMethodContextAndroid>(nativePtr));
+        return wpe_input_method_context_android_finish_preedit(
+            JNI::from_jlong<WPEInputMethodContextAndroid>(nativePtr));
     }
 
     static void nativeDeleteSurrounding(JNIEnv*, jobject, jlong nativePtr, jint offset, jint count)

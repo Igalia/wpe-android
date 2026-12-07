@@ -148,6 +148,12 @@ public final class WPEClipboard {
      */
     public void onFocusGained() { update(); }
 
+    /**
+     * The input method is about to paste. One that offers the clips that it remembers sets the clip right before, which
+     * Android may report only after the paste.
+     */
+    public void onPasteRequested() { update(); }
+
     private boolean hasWindowFocus() {
         for (View view : attachedViews) {
             if (view.hasWindowFocus())
