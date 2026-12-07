@@ -46,7 +46,8 @@ import java.util.WeakHashMap;
  * WPEDisplay is an owning JNI proxy for a native WPEDisplay object.
  * <p>It has a screen for each Android display, kept up to date as displays come, change and go: when the device
  * turns or folds, or the display size setting changes. It also tells WebKit which kinds of input devices are
- * connected, whether the app is in dark mode, and how far a touch may move and still be a tap.</p>
+ * connected, whether the app is in dark mode, and how far a touch may move and still be a tap, and gives the pages
+ * Android's clipboard.</p>
  */
 @UiThread
 public final class WPEDisplay {
@@ -97,6 +98,7 @@ public final class WPEDisplay {
         }
     };
     private final boolean emulatesTouchscreen;
+    private final WPEClipboard clipboard;
 
     // Pages see whether the app is in dark mode, with the prefers-color-scheme media feature, and the ones that allow a
     // dark color scheme get it. WebKit has one such setting for the whole display, so it follows the night mode of the
@@ -134,6 +136,7 @@ public final class WPEDisplay {
                               !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) &&
                               isHeadset(this.context);
         mNativePtr = nativeInit();
+        clipboard = new WPEClipboard(this.context, mNativePtr);
         if (mNativePtr == 0)
             return;
 
@@ -261,6 +264,9 @@ public final class WPEDisplay {
      */
     public boolean emulatesTouchscreen() { return emulatesTouchscreen; }
 
+    /** The clipboard of every page, which follows Android's. */
+    public @NonNull WPEClipboard getClipboard() { return clipboard; }
+
     /** Whether the app is in dark mode, as the pages see it. */
     public boolean isDarkMode() { return darkMode; }
 
@@ -284,6 +290,7 @@ public final class WPEDisplay {
         context.unregisterComponentCallbacks(configurationCallbacks);
         inputManager.unregisterInputDeviceListener(inputDeviceListener);
         displayManager.unregisterDisplayListener(displayListener);
+        clipboard.destroy();
         if (mNativePtr != 0) {
             nativeDestroy(mNativePtr);
             mNativePtr = 0;

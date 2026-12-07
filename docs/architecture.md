@@ -121,6 +121,7 @@ Java code lives in `wpeview/src/main/java/org/wpewebkit/wpe/`:
 - `WebKitWebsiteDataManager` wraps a native `WebKitWebsiteDataManager`.
 - `WebKitCookieManager` wraps a native `WebKitCookieManager`.
 - `WebKitSettings` wraps a native `WebKitSettings`.
+- `WPEClipboard` keeps the native `WPEClipboard` of a `WPEDisplay` in step with Android's clipboard.
 - `WPEDisplay` wraps a native `WPEDisplay`.
 - `WPEInputMethodContext` wraps a native `WPEInputMethodContext` borrowed from a `WPEView`.
 - `WPEScreen` wraps a native `WPEScreen`.
@@ -137,6 +138,7 @@ Java proxy names and the native types they expose:
 - `WebKitWebsiteDataManager.cpp`
 - `WebKitCookieManager.cpp`
 - `WebKitSettings.cpp`
+- `WPEClipboard.cpp`
 - `WPEDisplay.cpp`
 - `WPEInputMethodContext.cpp`
 - `WPEScreen.cpp`
@@ -162,6 +164,7 @@ Android platform logic used by WebKit through the WPEPlatform abstraction.
 
 Native code lives in `wpeview/src/main/cpp/Platform/`:
 
+- `WPEClipboardAndroid.cpp`
 - `WPEDisplayAndroid.cpp`
 - `WPEToplevelAndroid.cpp`
 - `WPEViewAndroid.cpp`
@@ -519,6 +522,7 @@ Borrowed proxies:
 | --- | --- |
 | `WPEView` | Borrowed from `WebKitWebView`. It must not outlive the parent `WebKitWebView`. |
 | `WPEInputMethodContext` | Borrowed from `WebKitWebView` (attached to the borrowed `WPEView`); `destroy()` clears the listener and drops its JNI global ref. An input method may still hold it after the parent `WebKitWebView` is destroyed; from then on it ignores text sent to it. |
+| `WPEClipboard` | Belongs to `WPEDisplay`, whose `destroy()` ends it: Android's clipboard and WebKit's no longer follow each other. |
 | `WPEScreen` | Borrowed from `WPEDisplay`. It must not outlive the parent `WPEDisplay`. |
 | `WebKitWebsiteDataManager` | Borrowed from `WebKitNetworkSession`. It must not outlive the parent `WebKitNetworkSession`. |
 

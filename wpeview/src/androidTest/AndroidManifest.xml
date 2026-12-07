@@ -37,6 +37,12 @@
                 <action android:name="android.service.autofill.AutofillService" />
             </intent-filter>
         </service>
+        <!-- Private files of the app, which it may let other apps read, and WebViewClipboardTest keeps pages from
+             pasting. -->
+        <provider android:name="org.wpewebkit.wpeview.TestPrivateFilesProvider"
+            android:authorities="org.wpewebkit.test.privatefiles"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 
 </manifest>
