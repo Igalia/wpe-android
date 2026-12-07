@@ -35,6 +35,7 @@ void configureJNIMappings()
     configureWebKitWebViewSnapshotCallbackHolderJNIMappings();
     configureWebKitWebsiteDataManagerJNIMappings();
     configureWebKitWebsiteDataManagerCallbackHolderJNIMappings();
+    configureWPEClipboardJNIMappings();
     configureWPEDisplayJNIMappings();
     configureWPEInputMethodContextJNIMappings();
     configureWPEScreenJNIMappings();

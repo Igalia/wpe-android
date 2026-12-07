@@ -19,6 +19,7 @@
 #include "WPEDisplayAndroid.h"
 
 #include "Logging.h"
+#include "WPEClipboardAndroid.h"
 #include "WPEInputMethodContextAndroid.h"
 #include "WPEKeymapAndroid.h"
 #include "WPEProcessManagerAndroid.h"
@@ -34,6 +35,7 @@ struct _WPEDisplayAndroid {
     WPEDisplay parent;
     EGLDisplay eglDisplay;
     WPEKeymap* keymap;
+    WPEClipboard* clipboard;
     // A screen for each Android display, the default display first: WebKit takes the first screen as the primary.
     GPtrArray* screens;
 };
@@ -45,6 +47,7 @@ static void wpeDisplayAndroidDispose(GObject* object)
     auto* display = WPE_DISPLAY_ANDROID(object);
 
     g_clear_object(&display->keymap);
+    g_clear_object(&display->clipboard);
     g_clear_pointer(&display->screens, g_ptr_array_unref);
 
     G_OBJECT_CLASS(wpe_display_android_parent_class)->dispose(object);
@@ -153,6 +156,15 @@ static WPEKeymap* wpeDisplayAndroidGetKeymap(WPEDisplay* display)
     return WPE_DISPLAY_ANDROID(display)->keymap;
 }
 
+// WebKit asks for the clipboard once and keeps a reference of its own.
+static WPEClipboard* wpeDisplayAndroidGetClipboard(WPEDisplay* display)
+{
+    auto* displayAndroid = WPE_DISPLAY_ANDROID(display);
+    if (!displayAndroid->clipboard)
+        displayAndroid->clipboard = wpe_clipboard_android_new(display);
+    return displayAndroid->clipboard;
+}
+
 static guint wpeDisplayAndroidGetNScreens(WPEDisplay* display)
 {
     auto* displayAndroid = WPE_DISPLAY_ANDROID(display);
@@ -177,6 +189,7 @@ static void wpe_display_android_class_init(WPEDisplayAndroidClass* klass)
     displayClass->connect = wpeDisplayAndroidConnect;
     displayClass->get_egl_display = wpeDisplayAndroidGetEGLDisplay;
     displayClass->get_keymap = wpeDisplayAndroidGetKeymap;
+    displayClass->get_clipboard = wpeDisplayAndroidGetClipboard;
     displayClass->get_n_screens = wpeDisplayAndroidGetNScreens;
     displayClass->get_screen = wpeDisplayAndroidGetScreen;
     displayClass->use_explicit_sync = wpeDisplayAndroidUseExplicitSync;

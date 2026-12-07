@@ -2172,6 +2172,7 @@ public class WebView extends FrameLayout {
             showSoftInput();
         }
         if (hasWindowFocus) {
+            WPERuntime.getInstance().getDisplay().getClipboard().onFocusGained();
             autofillListJustHidden = false;
             autofillListLostInputMethod = false;
             removeCallbacks(autofillListFocusTimeout);
@@ -2231,7 +2232,14 @@ public class WebView extends FrameLayout {
     }
 
     @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        WPERuntime.getInstance().getDisplay().getClipboard().onViewAttached(this);
+    }
+
+    @Override
     protected void onDetachedFromWindow() {
+        WPERuntime.getInstance().getDisplay().getClipboard().onViewDetached(this);
         // The SurfaceView child detaches first and normally loses its surface then; a surface still here is let
         // go of the same way, so a later attach with it joins the toplevel again.
         if (attachedSurface != null)
@@ -2274,6 +2282,8 @@ public class WebView extends FrameLayout {
         if (platformView != null)
             platformView.setFocused(gainFocus);
         viewAutofill.onViewFocusChanged(gainFocus);
+        if (gainFocus)
+            WPERuntime.getInstance().getDisplay().getClipboard().onFocusGained();
     }
 
     // Keys that Android handles, as in GeckoView: the volume keys change the volume, and Back, Forward, Menu, Search

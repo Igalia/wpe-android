@@ -111,6 +111,7 @@ target_link_libraries(
 # libWPEAndroidRuntime
 add_library(
     WPEAndroidRuntime SHARED
+    Platform/WPEClipboardAndroid.cpp
     Platform/WPEDisplayAndroid.cpp
     Platform/WPEGestureControllerAndroid.cpp
     Platform/WPEInputMethodContextAndroid.cpp
@@ -133,6 +134,7 @@ add_library(
     capi/WebKitWebContext.cpp
     capi/WebKitWebView.cpp
     capi/WebKitWebsiteDataManager.cpp
+    capi/WPEClipboard.cpp
     capi/WPEDisplay.cpp
     capi/WPEInputMethodContext.cpp
     capi/WPEScreen.cpp
