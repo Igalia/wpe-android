@@ -1128,6 +1128,37 @@ public class WebViewImeTest {
                      textEditorAtTheEnd.get());
     }
 
+    /**
+     * A paste of the keyboard while it composes a word finishes the word. The WebView restarts the input method, which
+     * would otherwise type the word again after the pasted text. A paste without a composition leaves it alone.
+     */
+    @Test
+    public void testPasteWhileComposingRestartsTheInputMethod() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = ActivityScenario.launch(WebViewTestActivity.class);
+        AtomicReference<InputTypeRecordingWebView> webView = new AtomicReference<>();
+        try {
+            loadInRecordingWebView(scenario, webView, "<html><body><input id='field'></body></html>");
+            assumeTrue("No input method connected to the WebView", waitForInputMethod(scenario, webView, "field"));
+            AtomicInteger connections = new AtomicInteger();
+            // In one task, so that nothing that the input method sends comes between the steps.
+            scenario.onActivity(activity -> {
+                InputConnection connection = webView.get().onCreateInputConnection(new EditorInfo());
+                connection.finishComposingText();
+                connections.set(webView.get().inputTypes.size());
+                connection.performContextMenuAction(android.R.id.paste);
+                assertEquals("A paste without a composition restarted the input method", connections.get(),
+                             webView.get().inputTypes.size());
+                connection.setComposingText("word", 1);
+                connection.performContextMenuAction(android.R.id.paste);
+            });
+            assertTrue("The input method was not restarted",
+                       waitForInputTypes(scenario, webView, types -> types.size() > connections.get(), null));
+        } finally {
+            destroyRecordingWebView(scenario, webView);
+            scenario.close();
+        }
+    }
+
     // Focuses the field of a page in an InputTypeRecordingWebView, takes the step on the main thread, and checks that
     // the input method lets go of the field.
     private static void checkInputMethodLetsGo(Consumer<InputTypeRecordingWebView> step) throws Throwable {

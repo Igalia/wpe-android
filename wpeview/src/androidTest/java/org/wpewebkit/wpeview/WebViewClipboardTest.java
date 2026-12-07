@@ -32,6 +32,8 @@ import android.provider.MediaStore;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -242,6 +244,28 @@ public class WebViewClipboardTest {
             scenario().onActivity(activity -> hasFocus.set(view.apply(activity).hasWindowFocus()));
         }
         assertEquals("The window focus of the WebView", focused, hasFocus.get());
+    }
+
+    // Focuses the element and returns the connection that the input method gets for it.
+    private @NonNull InputConnection connectInputMethod(@NonNull String id) throws Exception {
+        AtomicReference<InputConnection> connection = new AtomicReference<>();
+        for (int i = 0; i < 60 && connection.get() == null; i++) {
+            run("document.getElementById('" + id + "').focus()");
+            scenario().onActivity(activity -> {
+                WebView webView = view.apply(activity);
+                if (webView.onCheckIsTextEditor())
+                    connection.set(webView.onCreateInputConnection(new EditorInfo()));
+            });
+            if (connection.get() == null)
+                Thread.sleep(250);
+        }
+        assertNotNull("The field gave the input method no connection", connection.get());
+        return connection.get();
+    }
+
+    // Runs an action of the input method's editing panel, such as android.R.id.copy.
+    private void performAction(@NonNull InputConnection connection, int id) {
+        scenario().onActivity(activity -> assertTrue(connection.performContextMenuAction(id)));
     }
 
     /** Ctrl+C on text of the page puts the text on Android's clipboard, and its markup as the HTML of the clip. */
@@ -558,5 +582,82 @@ public class WebViewClipboardTest {
         // WebKit writes the clipboard while it handles the key, before it answers a script sent after the key.
         run("0");
         assertEquals("visible words", textOf(getClip()));
+    }
+
+    /** The Select all, Copy, Cut and Paste of the keyboard's editing panel use Android's clipboard. */
+    @Test
+    public void theKeyboardEditingActionsUseTheClipboard() throws Exception {
+        loadPage("<textarea id='field'>copied words</textarea>");
+        InputConnection connection = connectInputMethod("field");
+
+        performAction(connection, android.R.id.selectAll);
+        performAction(connection, android.R.id.copy);
+        waitForClip("copied words");
+
+        run("document.getElementById('field').value = 'cut words'");
+        performAction(connection, android.R.id.selectAll);
+        performAction(connection, android.R.id.cut);
+        waitForClip("cut words");
+        assertScriptResult("document.getElementById('field').value", "\"\"");
+
+        setClip(ClipData.newPlainText(null, "copied elsewhere"));
+        Paste paste = () -> performAction(connection, android.R.id.paste);
+        pasteUntil("field", paste, "document.getElementById('field').value", "\"copied elsewhere\"");
+    }
+
+    /** Paste as plain text of the keyboard pastes the text of a clip that has HTML, without its markup. */
+    @Test
+    public void theKeyboardPastesAsPlainText() throws Exception {
+        loadPage("<div id='rich' contenteditable>x</div>");
+        InputConnection connection = connectInputMethod("rich");
+        setClip(ClipData.newHtmlText(null, "rich words", "<b>rich</b> words"));
+
+        Paste paste = () -> performAction(connection, android.R.id.pasteAsPlainText);
+        String script = "(r => r.querySelector('b') ? 'markup' : r.textContent)(document.getElementById('rich'))";
+        pasteUntil("rich", paste, script, "\"rich words\"");
+    }
+
+    /** A keyboard that sets a clip and pastes it at once, as from the clips that it remembers, pastes that clip. */
+    @Test
+    public void theKeyboardPastesTheClipThatItJustSet() throws Exception {
+        loadPage("<textarea id='field'></textarea>");
+        InputConnection connection = connectInputMethod("field");
+        // In one task, before Android can report the clip.
+        scenario().onActivity(activity -> {
+            clipboard.setPrimaryClip(ClipData.newPlainText(null, "remembered"));
+            assertTrue(connection.performContextMenuAction(android.R.id.paste));
+        });
+        assertScriptResult("document.getElementById('field').value", "\"remembered\"");
+    }
+
+    /** Text that the keyboard types after its paste goes after the pasted text. */
+    @Test
+    public void theKeyboardTypesAfterItsPaste() throws Exception {
+        loadPage("<textarea id='field'></textarea>");
+        InputConnection connection = connectInputMethod("field");
+        setClip(ClipData.newPlainText(null, "pasted"));
+
+        performAction(connection, android.R.id.paste);
+        assertScriptResult("document.getElementById('field').value", "\"pasted\"");
+        scenario().onActivity(activity -> connection.commitText(" typed", 1));
+        assertScriptResult("document.getElementById('field').value", "\"pasted typed\"");
+    }
+
+    /**
+     * A paste of the keyboard while it composes a word keeps the word as it is, before the pasted text, and the
+     * keyboard goes on after it. The page shows the word before the paste, as it does when a person types it.
+     */
+    @Test
+    public void theKeyboardPastesAfterTheWordThatItComposes() throws Exception {
+        loadPage("<textarea id='field'></textarea>");
+        InputConnection connection = connectInputMethod("field");
+        setClip(ClipData.newPlainText(null, " pasted"));
+
+        scenario().onActivity(activity -> connection.setComposingText("word", 1));
+        assertScriptResult("document.getElementById('field').value", "\"word\"");
+        performAction(connection, android.R.id.paste);
+        assertScriptResult("document.getElementById('field').value", "\"word pasted\"");
+        scenario().onActivity(activity -> connection.commitText(" typed", 1));
+        assertScriptResult("document.getElementById('field').value", "\"word pasted typed\"");
     }
 }

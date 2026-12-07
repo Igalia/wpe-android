@@ -281,6 +281,12 @@ public final class WebKitWebView {
         }
     }
 
+    /** Runs an editing command of WebKit, such as "Copy" or "Paste", on the selection of the page. */
+    public void executeEditingCommand(@NonNull String command) {
+        if (mNativePtr != 0)
+            nativeExecuteEditingCommand(mNativePtr, command);
+    }
+
     public void goBack() {
         if (mNativePtr != 0) {
             nativeGoBack(mNativePtr);
@@ -1048,6 +1054,7 @@ public final class WebKitWebView {
     private native void nativeStopLoading(long nativePtr);
     private native void nativeReload(long nativePtr);
     private native void nativeReloadBypassCache(long nativePtr);
+    private native void nativeExecuteEditingCommand(long nativePtr, @NonNull String command);
     private native void nativeGoBack(long nativePtr);
     private native void nativeGoForward(long nativePtr);
     private native long nativeGetWPEView(long nativePtr);

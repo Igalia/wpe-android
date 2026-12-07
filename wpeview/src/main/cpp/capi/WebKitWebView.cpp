@@ -398,6 +398,7 @@ public:
             JNI::NativeMethod<void(jlong)>("nativeStopLoading", nativeStopLoading),
             JNI::NativeMethod<void(jlong)>("nativeReload", nativeReload),
             JNI::NativeMethod<void(jlong)>("nativeReloadBypassCache", nativeReloadBypassCache),
+            JNI::NativeMethod<void(jlong, jstring)>("nativeExecuteEditingCommand", nativeExecuteEditingCommand),
             JNI::NativeMethod<void(jlong)>("nativeGoBack", nativeGoBack),
             JNI::NativeMethod<void(jlong)>("nativeGoForward", nativeGoForward),
             JNI::NativeMethod<jlong(jlong)>("nativeGetWebKitWebViewPtr", nativeGetWebKitWebViewPtr),
@@ -570,6 +571,7 @@ private:
     static void nativeStopLoading(JNIEnv*, jobject, jlong nativePtr);
     static void nativeReload(JNIEnv*, jobject, jlong nativePtr);
     static void nativeReloadBypassCache(JNIEnv*, jobject, jlong nativePtr);
+    static void nativeExecuteEditingCommand(JNIEnv*, jobject, jlong nativePtr, jstring command);
     static void nativeGoBack(JNIEnv*, jobject, jlong nativePtr);
     static void nativeGoForward(JNIEnv*, jobject, jlong nativePtr);
     static jlong nativeGetWebKitWebViewPtr(JNIEnv*, jobject, jlong nativePtr);
@@ -2319,6 +2321,13 @@ void JNIWebKitWebViewCache::nativeReload(JNIEnv*, jobject, jlong nativePtr)
 void JNIWebKitWebViewCache::nativeReloadBypassCache(JNIEnv*, jobject, jlong nativePtr)
 {
     webkit_web_view_reload_bypass_cache(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+}
+
+// WebKit runs the command as one from a menu, so a paste reads the clipboard without asking the page's permission.
+void JNIWebKitWebViewCache::nativeExecuteEditingCommand(JNIEnv*, jobject, jlong nativePtr, jstring command)
+{
+    webkit_web_view_execute_editing_command(
+        JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, JNI::String(command).getContent().get());
 }
 
 void JNIWebKitWebViewCache::nativeGoBack(JNIEnv*, jobject, jlong nativePtr)

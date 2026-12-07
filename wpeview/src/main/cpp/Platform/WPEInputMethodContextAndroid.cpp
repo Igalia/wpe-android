@@ -218,11 +218,11 @@ void wpe_input_method_context_android_set_preedit(
     g_signal_emit_by_name(context, "preedit-changed");
 }
 
-void wpe_input_method_context_android_finish_preedit(WPEInputMethodContextAndroid* context)
+gboolean wpe_input_method_context_android_finish_preedit(WPEInputMethodContextAndroid* context)
 {
-    g_return_if_fail(WPE_IS_INPUT_METHOD_CONTEXT_ANDROID(context));
+    g_return_val_if_fail(WPE_IS_INPUT_METHOD_CONTEXT_ANDROID(context), FALSE);
     if (!context->preeditText)
-        return;
+        return FALSE;
     g_autofree gchar* text = context->preeditText;
     context->preeditText = nullptr;
     context->preeditCursorOffset = 0;
@@ -230,6 +230,7 @@ void wpe_input_method_context_android_finish_preedit(WPEInputMethodContextAndroi
     if (*text)
         g_signal_emit_by_name(context, "committed", text);
     g_signal_emit_by_name(context, "preedit-finished");
+    return TRUE;
 }
 
 void wpe_input_method_context_android_delete_surrounding(

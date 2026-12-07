@@ -62,11 +62,8 @@ public final class WPEInputMethodContext {
             nativeSetPreedit(mNativePtr, text, cursorOffset);
     }
 
-    /** Commits the current preedit text, if any, as final text. */
-    public void finishPreedit() {
-        if (mNativePtr != 0)
-            nativeFinishPreedit(mNativePtr);
-    }
+    /** Commits the current preedit text, if any, as final text. Returns whether there was a preedit. */
+    public boolean finishPreedit() { return mNativePtr != 0 && nativeFinishPreedit(mNativePtr); }
 
     /** One of the {@link WPEInputPurpose} values, for the focused field. */
     public int getInputPurpose() {
@@ -115,7 +112,7 @@ public final class WPEInputMethodContext {
     private native void nativeCommitText(long nativePtr, String text);
     private native void nativeDeleteSurrounding(long nativePtr, int offset, int count);
     private native void nativeSetPreedit(long nativePtr, String text, int cursorOffset);
-    private native void nativeFinishPreedit(long nativePtr);
+    private native boolean nativeFinishPreedit(long nativePtr);
     private native void nativeSetListener(long nativePtr, @Nullable ListenerHolder listener);
     private native int nativeGetInputPurpose(long nativePtr);
     private native int nativeGetInputHints(long nativePtr);

@@ -56,6 +56,7 @@ void wpe_input_method_context_android_delete_surrounding(
 void wpe_input_method_context_android_set_preedit(
     WPEInputMethodContextAndroid* context, const char* text, unsigned int cursorOffset);
 
-void wpe_input_method_context_android_finish_preedit(WPEInputMethodContextAndroid* context);
+// Returns whether there was a preedit to finish.
+gboolean wpe_input_method_context_android_finish_preedit(WPEInputMethodContextAndroid* context);
 
 G_END_DECLS
