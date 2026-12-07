@@ -57,4 +57,40 @@ public class WebViewKeyEventTest {
         Assert.assertEquals("\"a\"",
                             WebViewActivityScenarioHelper.waitForJavaScriptResult(scenario, "keys.join(' ')", "\"a\""));
     }
+
+    /**
+     * A letter pressed with Ctrl held reaches the page as that letter, as the shortcuts of pages and WebKit's own, such
+     * as Ctrl+C for Copy, need. With Shift too, it is the capital letter. Neither Ctrl nor Meta types the letter in the
+     * focused field.
+     */
+    @Test
+    public void lettersWithCtrlReachThePageAsLetters() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = activityRule.getScenario();
+        WebViewActivityScenarioHelper.loadHtmlSync(
+            scenario, new TestWebViewClient(),
+            "<textarea id='field'></textarea><script>document.getElementById('field').focus(); var keys = [];"
+                + " addEventListener('keydown', function(e) { if (e.ctrlKey) keys.push('Ctrl+' + e.key); });</script>");
+
+        int ctrl = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+        int meta = KeyEvent.META_META_ON | KeyEvent.META_META_LEFT_ON;
+        int shift = KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
+        scenario.onActivity(activity -> {
+            WebView view = activity.getWebView();
+            view.requestFocus();
+            int[][] keys = {{KeyEvent.KEYCODE_Z, ctrl},
+                            {KeyEvent.KEYCODE_Z, ctrl | shift},
+                            {KeyEvent.KEYCODE_V, meta},
+                            {KeyEvent.KEYCODE_A, 0}};
+            for (int[] key : keys) {
+                view.dispatchKeyEvent(new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, key[0], 0, key[1]));
+                view.dispatchKeyEvent(new KeyEvent(0, 0, KeyEvent.ACTION_UP, key[0], 0, key[1]));
+            }
+        });
+
+        // The page gets the keys in order, so once the A key has typed its letter, the keys before it are done.
+        String expected = "\"a Ctrl+z Ctrl+Z\"";
+        Assert.assertEquals(expected,
+                            WebViewActivityScenarioHelper.waitForJavaScriptResult(
+                                scenario, "document.getElementById('field').value + ' ' + keys.join(' ')", expected));
+    }
 }

@@ -2312,9 +2312,17 @@ public class WebView extends FrameLayout {
         // key alone types nothing.
         if (type == WPEEventType.KEYBOARD_KEY_DOWN && !KeyEvent.isModifierKey(event.getKeyCode()))
             endTextInput();
-        platformView.dispatchKeyEvent(event.getEventTime(), type, event.getKeyCode(), event.getUnicodeChar(),
+        platformView.dispatchKeyEvent(event.getEventTime(), type, event.getKeyCode(), keyCharacter(event),
                                       event.getMetaState());
         return true;
+    }
+
+    // The character of the key, from which WebKit takes the key that pages see. Ctrl leaves it as it is, so that
+    // Ctrl+C is the C key with Ctrl held and runs the page's Copy, while Android's key maps give no character for it.
+    // Shift and Alt choose among the characters of the key, as the keyboard layout has them. Meta keeps giving none:
+    // WebKit types the character of a key pressed with Meta, as it does not with Ctrl or Alt.
+    private static int keyCharacter(@NonNull KeyEvent event) {
+        return event.getUnicodeChar(event.getMetaState() & ~KeyEvent.META_CTRL_MASK);
     }
 
     @Override
