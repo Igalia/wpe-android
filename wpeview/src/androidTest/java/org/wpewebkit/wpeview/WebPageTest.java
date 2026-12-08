@@ -582,6 +582,19 @@ public class WebPageTest {
     }
 
     /**
+     * A script reaches WebKit whole, also with a null character in it, and a surrogate without its pair becomes U+FFFD,
+     * so that neither gives null instead of the result. A null script is refused.
+     */
+    @Test
+    @SuppressWarnings("ConstantConditions")
+    public void testScriptKeepsItsText() throws Exception {
+        WebPage page = loadedPage(new WebPageTestHelper.RecordingClient(), "<html><body></body></html>");
+        assertEquals("3", evaluate(page, "'a\0b'.length"));
+        assertEquals("\"a\ufffd\"", evaluate(page, "'a\ud83d'"));
+        onMain(() -> assertThrows(NullPointerException.class, () -> page.evaluateJavascript(null, null)));
+    }
+
+    /**
      * A view that shows no page: its methods that do something do nothing, those that return a value return what a
      * new blank page would, and those that return an object of a page or a context throw.
      */

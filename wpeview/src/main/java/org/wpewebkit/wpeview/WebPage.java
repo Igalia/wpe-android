@@ -746,6 +746,7 @@ public final class WebPage {
      */
     public void evaluateJavascript(@NonNull String script, @Nullable JavascriptCallback callback) {
         checkThread();
+        Objects.requireNonNull(script, "script");
         if (!destroyed)
             webKitWebView.evaluateJavascript(script, callback != null ? callback::onResult : null);
     }
