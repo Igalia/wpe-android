@@ -2270,8 +2270,10 @@ void JNIWebKitWebViewCache::nativeEvaluateJavascript(
     auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
     auto* holder
         = callbackHolder ? new JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>(env, callbackHolder) : nullptr;
-    webkit_web_view_evaluate_javascript(bridge->m_webView, JNI::String(script).getContent().get(), -1, nullptr, nullptr,
-        nullptr, holder ? onEvalJavascriptReady : nullptr, holder);
+    // With its length, as the script may hold a null character.
+    const std::string source = JNI::toUTF8(env, script);
+    webkit_web_view_evaluate_javascript(bridge->m_webView, source.c_str(), static_cast<gssize>(source.size()), nullptr,
+        nullptr, nullptr, holder ? onEvalJavascriptReady : nullptr, holder);
 }
 
 namespace {
