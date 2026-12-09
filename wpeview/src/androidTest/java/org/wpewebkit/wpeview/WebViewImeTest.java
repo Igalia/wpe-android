@@ -239,6 +239,38 @@ public class WebViewImeTest {
     }
 
     /**
+     * Deleting text before the composing text counts from where the composing text starts and keeps it composing, as
+     * InputConnection.deleteSurroundingText() says, even though WebKit removes the composition while deleting.
+     */
+    @Test
+    public void testDeletingBeforeComposingTextKeepsIt() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = webViewActivityTestRule.getScenario();
+        scenario.onActivity(activity -> activity.getWebView().requestFocus());
+        WebViewActivityScenarioHelper.loadHtmlSync(scenario, new TestWebViewClient(), COMPOSITION_PAGE);
+        scenario.moveToState(Lifecycle.State.RESUMED);
+        InputConnection connection = focusEditor(scenario);
+
+        // The composing text goes through WebKit's key event queue and a deletion can overtake it, so wait for it.
+        scenario.onActivity(activity -> {
+            connection.commitText("hello ", 1);
+            connection.setComposingText("wor", 1);
+        });
+        String composing = "document.getElementById('editor').value === 'hello wor' && "
+                           + "window.events.join().endsWith('compositionupdate:wor')";
+        assertComposition(scenario, "The composing text did not reach the page", composing);
+
+        scenario.onActivity(activity -> connection.deleteSurroundingText(1, 0));
+        String deleted = "document.getElementById('editor').value === 'hellowor' && "
+                         + "window.events.join().endsWith('compositionupdate:wor')";
+        assertComposition(scenario, "Deleting before the composing text went wrong", deleted);
+
+        scenario.onActivity(activity -> connection.finishComposingText());
+        String finished = "document.getElementById('editor').value === 'hellowor' && "
+                          + "window.events.join().endsWith('compositionend:wor')";
+        assertComposition(scenario, "The composing text was not kept", finished);
+    }
+
+    /**
      * Composing text that WebKit ignores because no field is focused (an input method that still holds the connection
      * of a blurred field) is not committed into the field focused next when that connection finishes composing.
      */
