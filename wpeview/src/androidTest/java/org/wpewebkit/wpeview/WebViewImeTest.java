@@ -25,11 +25,14 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.wpewebkit.wpe.WPEInputMethodContext;
+import org.wpewebkit.wpe.httpserver.HttpServer;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -646,20 +649,76 @@ public class WebViewImeTest {
         }
     }
 
+    /**
+     * The user taps a field, which brings the keyboard, and goes back to a page of another site. That page shows in
+     * another web process, and the focused field went with the page that it left: the view takes no text, and neither
+     * the focus of the view, given back as after a tab switcher, nor a tap on the page brings the keyboard.
+     */
+    @Test
+    public void testFieldOfAPageLeftForAnotherSiteGetsNoKeyboard() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = webViewActivityTestRule.getScenario();
+        scenario.moveToState(Lifecycle.State.RESUMED);
+        HttpServer server = HttpServer.start();
+        KeyboardViews views = new KeyboardViews();
+        try {
+            String fieldPage = WebPageTestHelper.servePage(server, "/field.html", keyboardPage(FIELD_PAGE));
+            String otherSite = WebPageTestHelper
+                                   .servePage(server, "/page.html",
+                                              keyboardPage("<div style='height: 100vh' onclick='clicks++'></div>"
+                                                           + "<script>var clicks = 0</script>"))
+                                   .replace("://localhost:", "://127.0.0.1:");
+            loadInKeyboardViews(scenario, views, "");
+            WebView view = views.webView;
+            scenario.onActivity(activity -> view.loadUrl(otherSite));
+            waitForLoad(views, otherSite);
+            scenario.onActivity(activity -> view.loadUrl(fieldPage));
+            waitForLoad(views, fieldPage);
+            scenario.onActivity(activity -> tapAt(view, 0.5f));
+            WebPageTestHelper.waitFor("The tap did not focus the field", view::onCheckIsTextEditor);
+
+            scenario.onActivity(activity -> view.goBack());
+            waitForLoad(views, otherSite);
+            WebPageTestHelper.waitFor("The field of the page that the view left kept the focus",
+                                      () -> view.getInputFieldType() == EditorInfo.TYPE_NULL);
+            assertFalse("The view takes text without a field", WebPageTestHelper.onMainGet(view::onCheckIsTextEditor));
+
+            views.keyboardRequests.set(0);
+            scenario.onActivity(activity -> views.otherView.requestFocus());
+            scenario.onActivity(activity -> view.requestFocus());
+            scenario.onActivity(activity -> tapAt(view, 0.5f));
+            waitForPage(scenario, view, "clicks === 1");
+            assertEquals("A page without a focused field got the keyboard", 0, views.keyboardRequests.get());
+            assertFalse("The view took text again", WebPageTestHelper.onMainGet(view::onCheckIsTextEditor));
+        } finally {
+            try {
+                destroyKeyboardViews(scenario, views);
+            } finally {
+                server.shutdown();
+            }
+        }
+    }
+
     // A WebView that counts its requests for the keyboard, and a text field under it that can take the focus from it,
     // as the address field of a browser does.
     private static final class KeyboardViews {
         final AtomicInteger keyboardRequests = new AtomicInteger();
         // Whether the WebView takes the keyboard for up. The activity keeps the input method away.
         final AtomicBoolean keyboardShown = new AtomicBoolean();
+        // The addresses of the loads that finished, in order.
+        final BlockingQueue<String> finishedUrls = new LinkedBlockingQueue<>();
         WebContext webContext;
         WebView webView;
         EditText otherView;
     }
 
+    // A page whose body starts at the corner of the view, so that a tap lands where the body puts its content.
+    private static String keyboardPage(String body) {
+        return "<html><head><meta name=viewport content='width=device-width'></head>"
+            + "<body style='margin: 0'>" + body + "</body></html>";
+    }
+
     private static void loadInKeyboardViews(ActivityScenario<WebViewTestActivity> scenario, KeyboardViews views,
                                             String body) throws InterruptedException {
-        CountDownLatch loaded = new CountDownLatch(1);
         scenario.onActivity(activity -> {
             views.webContext = new WebContext(activity, false, true);
             views.otherView = new EditText(activity);
@@ -680,17 +739,24 @@ public class WebViewImeTest {
             views.webView.setWebViewClient(new WebViewClient() {
                 @Override
                 public void onPageFinished(@NonNull WebView view, @NonNull String url) {
-                    loaded.countDown();
+                    views.finishedUrls.add(url);
                 }
             });
             activity.addContentView(views.webView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                                                                               ViewGroup.LayoutParams.MATCH_PARENT));
             views.webView.requestFocus();
-            views.webView.loadHtml("<html><head><meta name=viewport content='width=device-width'></head>"
-                                       + "<body style='margin: 0'>" + body + "</body></html>",
-                                   null);
+            views.webView.loadHtml(keyboardPage(body), null);
         });
-        assertTrue("The page did not load", loaded.await(30, TimeUnit.SECONDS));
+        assertNotNull("The page did not load", views.finishedUrls.poll(30, TimeUnit.SECONDS));
+    }
+
+    // Waits for the load of the address to finish in the view.
+    private static void waitForLoad(KeyboardViews views, String url) throws InterruptedException {
+        String finished;
+        do {
+            finished = views.finishedUrls.poll(30, TimeUnit.SECONDS);
+            assertNotNull("The page did not load: " + url, finished);
+        } while (!finished.equals(url));
     }
 
     private static void destroyKeyboardViews(ActivityScenario<WebViewTestActivity> scenario, KeyboardViews views) {
