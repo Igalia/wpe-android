@@ -1225,8 +1225,9 @@ public final class WebPage {
             }
         }
 
-        // The focused field went with the page, and so did the fullscreen element: the view that shows the page lets
-        // go of both before the client hears that the page is gone.
+        // The fullscreen element went with the page: the view that shows the page leaves fullscreen before the client
+        // hears that the page is gone. The focused field is not reset here: WebKit tells its focus out before the end
+        // of the process.
         // The notifications of the page stay with the app, which may keep them as a way back to the page, but no page
         // hears of them any more.
         @Override
@@ -1236,10 +1237,8 @@ public final class WebPage {
             webProcessResponsive = true;
             endNotifications();
             autofill.reset();
-            boolean fieldFocused = inputFieldFocused;
-            inputFieldFocused = false;
             if (view != null)
-                view.onPageWebProcessTerminated(fieldFocused);
+                view.exitFullscreen();
             client.onWebProcessTerminated(WebPage.this, reason);
         }
 

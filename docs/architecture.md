@@ -397,12 +397,12 @@ lets its page go: it destroys itself when it leaves the window of that activity,
 unless it shows a page of its own, and a view that takes a page from it destroys
 it. The view takes the page out in an order that keeps WebKit and the input
 method in step: it unmaps the page, takes the focus, which ends its composition
-while the view still hears it, makes the window inactive, takes the page out of
-the window and closes its built-in dialog, and last lets the input method go of
-the field. An input connection that the input method keeps from the old page
-does nothing. The page that leaves keeps its last frame on its layer, which
-shows until the new page draws, for 100 ms at most, and shows again at once when
-the page comes back.
+and makes the input method let go of the field while the view still hears it,
+makes the window inactive, and last takes the page out of the window and closes
+its built-in dialog. An input connection that the input method keeps from the
+old page does nothing. The page that leaves keeps its last frame on its layer,
+which shows until the new page draws, for 100 ms at most, and shows again at
+once when the page comes back.
 
 JavaScript dialogs go to the page's chrome client first. If it does not take
 one, the view that shows the page shows its built-in dialog, while the view is

@@ -505,10 +505,10 @@ public class WebView extends FrameLayout {
             showPage();
     }
 
-    // Takes the page out of the view, and returns it. The order matters: the page is hidden and loses the focus while
-    // it still tells the view about its input method, as leaving takes the focus of its field, then it leaves the
-    // window, and its built-in dialog closes. Last, the input method lets go of the field of the page. The app's text
-    // input ends first, while its field still has the focus.
+    // Takes the page out of the view, and returns it. The order matters: the app's text input ends first, while its
+    // field still has the focus. Then the page is hidden and loses the focus while it still tells the view about its
+    // input method, so that the focus out of its field makes the input method let go of the field. Last, the page
+    // leaves the window, and its built-in dialog closes.
     @Nullable
     private WebPage detachPage() {
         WebPage oldPage = page;
@@ -520,7 +520,6 @@ public class WebView extends FrameLayout {
             return oldPage;
         }
         endTextInput();
-        boolean inputMethodConnected = oldPage.inputFieldFocused;
         mouse.leavePage();
         // A new page starts a new Autofill session.
         viewAutofill.detach();
@@ -539,10 +538,6 @@ public class WebView extends FrameLayout {
         // The window shows the color of the view until another page joins it.
         applyBackgroundColor();
         pageGeneration++;
-        if (inputMethodConnected) {
-            releaseInputMethod();
-            scheduleInputFieldReport();
-        }
         return oldPage;
     }
 
@@ -1525,16 +1520,6 @@ public class WebView extends FrameLayout {
         }
     }
 
-    // The page is gone, and with it its focused field and its fullscreen element. Package-private: called by the page.
-    void onPageWebProcessTerminated(boolean inputFieldFocused) {
-        endTextInput();
-        if (inputFieldFocused) {
-            releaseInputMethod();
-            scheduleInputFieldReport();
-        }
-        exitFullscreen();
-    }
-
     // The title of a built-in dialog: the origin of the page that asks.
     @Nullable
     private static String dialogTitle(@Nullable String url) {
@@ -1831,10 +1816,12 @@ public class WebView extends FrameLayout {
 
     // The page tells when its field gains or loses the focus. Package-private: called by the page.
     void onImeFieldFocused(boolean focused) {
-        if (inputMethodManager == null || wpeToplevel == null)
+        if (wpeToplevel == null)
             return;
         endTextInput();
         scheduleInputFieldReport();
+        if (inputMethodManager == null)
+            return;
         if (focused) {
             // restartInput refreshes EditorInfo (and re-invokes onCreateInputConnection) for the new field.
             updateImeContentType();
@@ -1845,8 +1832,12 @@ public class WebView extends FrameLayout {
                 keyboardUpWhenWindowLeft = false;
             if (!imeKeyboardKeptDown || backWithWindow)
                 showSoftInput();
-        } else if (getWindowToken() != null) {
-            inputMethodManager.hideSoftInputFromWindow(getWindowToken(), 0);
+        } else {
+            // The input method lets go of the field: restarting the input asks for a new connection, which the view no
+            // longer gives.
+            inputMethodManager.restartInput(this);
+            if (getWindowToken() != null)
+                inputMethodManager.hideSoftInputFromWindow(getWindowToken(), 0);
         }
     }
 
@@ -2054,16 +2045,6 @@ public class WebView extends FrameLayout {
     private static boolean isPrivateField(int purpose, int hints) {
         return purpose == WPEInputPurpose.PASSWORD || purpose == WPEInputPurpose.PIN ||
             (hints & WPEInputHints.PRIVATE) != 0;
-    }
-
-    // Makes an input method connected to a field that is gone let go of it: restarting the input asks for a new
-    // connection, which the view no longer gives.
-    private void releaseInputMethod() {
-        if (inputMethodManager == null)
-            return;
-        inputMethodManager.restartInput(this);
-        if (getWindowToken() != null)
-            inputMethodManager.hideSoftInputFromWindow(getWindowToken(), 0);
     }
 
     @Override

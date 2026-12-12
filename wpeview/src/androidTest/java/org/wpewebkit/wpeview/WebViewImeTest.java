@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import static org.junit.Assert.assertEquals;
@@ -1010,6 +1011,8 @@ public class WebViewImeTest {
     // a WebContext of its own, which destroyRecordingWebView() destroys with it.
     private static class InputTypeRecordingWebView extends WebView {
         final List<Integer> inputTypes = new ArrayList<>();
+        // The connections that Android asked for and the view did not give. On the main thread.
+        int refusedConnections;
         final WebContext webContext;
 
         InputTypeRecordingWebView(@NonNull Context context, @NonNull WebContext webContext) {
@@ -1022,6 +1025,8 @@ public class WebViewImeTest {
             InputConnection connection = super.onCreateInputConnection(outAttrs);
             if (connection != null)
                 inputTypes.add(outAttrs.inputType);
+            else
+                refusedConnections++;
             return connection;
         }
     }
@@ -1092,6 +1097,56 @@ public class WebViewImeTest {
                 view.webContext.destroy();
             }
         });
+    }
+
+    /**
+     * A script takes the focus from the field. The WebView restarts the input method, which asks for a new connection
+     * and gets none: it lets go of the field.
+     */
+    @Test
+    public void testFieldThatLosesTheFocusReleasesTheInputMethod() throws Throwable {
+        checkInputMethodLetsGo(view -> view.evaluateJavascript("document.getElementById('field').blur()", null));
+    }
+
+    /**
+     * The web process of the page ends while a field of the page has the focus. The field went with the process, and
+     * the input method lets go of it as when the field loses the focus, before the client hears that the process ended.
+     */
+    @Test
+    public void testEndOfTheWebProcessReleasesTheInputMethod() throws Throwable {
+        AtomicReference<Boolean> textEditorAtTheEnd = new AtomicReference<>();
+        checkInputMethodLetsGo(view -> {
+            view.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onWebProcessTerminated(@NonNull WebView source, int reason) {
+                    textEditorAtTheEnd.set(source.onCheckIsTextEditor());
+                }
+            });
+            view.terminateWebProcess();
+        });
+        assertEquals("The view took text as the client heard that the process ended", Boolean.FALSE,
+                     textEditorAtTheEnd.get());
+    }
+
+    // Focuses the field of a page in an InputTypeRecordingWebView, takes the step on the main thread, and checks that
+    // the input method lets go of the field.
+    private static void checkInputMethodLetsGo(Consumer<InputTypeRecordingWebView> step) throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = ActivityScenario.launch(WebViewTestActivity.class);
+        AtomicReference<InputTypeRecordingWebView> webView = new AtomicReference<>();
+        try {
+            loadInRecordingWebView(scenario, webView, "<html><body><input id='field'></body></html>");
+            assumeTrue("No input method connected to the WebView", waitForInputMethod(scenario, webView, "field"));
+            scenario.onActivity(activity -> {
+                webView.get().refusedConnections = 0;
+                step.accept(webView.get());
+            });
+            WebPageTestHelper.waitFor("The input method kept the field", () -> webView.get().refusedConnections > 0);
+            assertFalse("The view takes text without a field",
+                        WebPageTestHelper.onMainGet(webView.get()::onCheckIsTextEditor));
+        } finally {
+            destroyRecordingWebView(scenario, webView);
+            scenario.close();
+        }
     }
 
     /**
