@@ -64,6 +64,15 @@ public final class WPEInputMethodContext {
     }
 
     /**
+     * Moves the cursor, or selects text. Both offsets count from the start of the current selection, or from the
+     * cursor, in UTF-16 code units, like the offset of deleteSurrounding.
+     */
+    public void setSelection(int start, int end) {
+        if (mNativePtr != 0)
+            nativeSetSelection(mNativePtr, start, end);
+    }
+
+    /**
      * Shows text as a composition (preedit) that replaces the current one. cursorOffset is in UTF-16
      * code units from the start of text.
      */
@@ -139,6 +148,7 @@ public final class WPEInputMethodContext {
 
     private native void nativeCommitText(long nativePtr, String text);
     private native void nativeDeleteSurrounding(long nativePtr, int offset, int count);
+    private native void nativeSetSelection(long nativePtr, int start, int end);
     private native void nativeSetPreedit(long nativePtr, String text, int cursorOffset);
     private native void nativeFinishPreedit(long nativePtr);
     private native void nativeSetListener(long nativePtr, @Nullable ListenerHolder listener);

@@ -293,3 +293,9 @@ void wpe_input_method_context_android_delete_surrounding(
     g_return_if_fail(WPE_IS_INPUT_METHOD_CONTEXT_ANDROID(context));
     g_signal_emit_by_name(context, "delete-surrounding", offset, count);
 }
+
+void wpe_input_method_context_android_set_selection(WPEInputMethodContextAndroid* context, int start, int end)
+{
+    g_return_if_fail(WPE_IS_INPUT_METHOD_CONTEXT_ANDROID(context));
+    g_signal_emit_by_name(context, "set-selection", start, end);
+}

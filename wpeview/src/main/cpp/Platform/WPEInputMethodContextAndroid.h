@@ -59,6 +59,9 @@ void wpe_input_method_context_android_commit_text(WPEInputMethodContextAndroid* 
 void wpe_input_method_context_android_delete_surrounding(
     WPEInputMethodContextAndroid* context, int offset, unsigned int count);
 
+// Both offsets count from the start of the selection, in UTF-16 code units, like the offset of delete-surrounding.
+void wpe_input_method_context_android_set_selection(WPEInputMethodContextAndroid* context, int start, int end);
+
 // cursorOffset is in UTF-16 code units from the start of text, as WebKit counts it.
 void wpe_input_method_context_android_set_preedit(
     WPEInputMethodContextAndroid* context, const char* text, unsigned int cursorOffset);

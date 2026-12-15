@@ -28,37 +28,25 @@ import androidx.annotation.Nullable;
  * WebKit reports the text of the field without the composing text (the preedit), with the cursor where the
  * preedit starts. The input method counts the composing text as part of the field, so it is put back in there.
  *
- * Each edit is applied here as soon as it is sent, so that the input method sees it before WebKit reports it back.
- * Several edits can be on their way at once (committing a word, then a space), and WebKit reports the state after
- * each of them. A report that lags behind would take the cursor back, and the input method would take that as the
- * user moving the cursor, and stop composing (LatinIME's RichInputConnection.isBelatedExpectedUpdate). So while an
- * edit is pending, only a report that matches it is applied. If none does within EDIT_CONFIRMATION_TIMEOUT_MS of the
- * last edit, the last report wins. That is also right when an edit was rejected (maxlength, or an input
- * handler that puts the old value back): WebKit doesn't send a report that is the same as the previous one, so no
- * report means the field is as WebKit last reported it.
+ * WebKit reports the text with the input method's own edits in it as soon as each edit is made, from inside the call
+ * that makes it, before the page applies the edit. So the text here is always WebKit's: edits are only sent, and the
+ * report that comes back while they are sent updates the text. When the page then changes the field in a way the
+ * edits didn't predict, WebKit reports what the page has.
  *
  * Password and PIN fields don't give out their text: WebKit's report is null. The input method then works blind,
  * as it did before there was any text to go on: edits are sent as asked, and it is told no positions. So it does
- * after a field gets focus, until WebKit reports its text: WebKit drops reports while no field is focused, and
- * doesn't repeat one that hasn't changed, so the text may only come with the next edit.
+ * after a field gets focus, until WebKit reports its text.
  *
  * Plain Java, so that it can be tested without a device.
  */
 final class ImeEditor {
-    static final long EDIT_CONFIRMATION_TIMEOUT_MS = 300;
-
-    /** Sends edits to WebKit. */
+    /** Sends edits to WebKit. A call may report the new text back before it returns. */
     interface Target {
         void commitText(@NonNull String text);
         void deleteSurrounding(int offset, int count);
+        void setSelection(int start, int end);
         void setPreedit(@NonNull String text, int cursorOffset);
         void finishPreedit();
-    }
-
-    /** Runs the edit confirmation timeout. */
-    interface Scheduler {
-        void postDelayed(@NonNull Runnable task, long delayMillis);
-        void cancel(@NonNull Runnable task);
     }
 
     /** Tells the input method where the selection and the composing region are. */
@@ -67,10 +55,9 @@ final class ImeEditor {
     }
 
     private final Target target;
-    private final Scheduler scheduler;
     private final SelectionListener selectionListener;
 
-    // The field without the preedit, as WebKit reported it, with the edits it has not reported back yet.
+    // The field without the preedit, as WebKit reported it last.
     private String text = "";
     private int selectionStart = 0;
     private int selectionEnd = 0;
@@ -79,24 +66,16 @@ final class ImeEditor {
     @Nullable
     private String preedit = null;
     private int preeditCursor = 0;
-    // What WebKit reported last. Edits don't change it.
-    private String reportedText = "";
-    private int reportedSelectionStart = 0;
-    private int reportedSelectionEnd = 0;
-    private boolean editPending = false;
-    // One of the pending edits is a commit, which WebKit queues behind earlier key events.
-    private boolean commitPending = false;
     // The text of the field is not known: it is a password field, or WebKit hasn't reported it yet.
     private boolean hidden = true;
-    private final Runnable editConfirmationTimeout = () -> {
-        editPending = false;
-        commitPending = false;
-        applyReport();
-    };
+    // What the input method was told last, so that it isn't told the same twice.
+    private int[] notifiedSelection = null;
+    // An edit is being sent. Reports that come back meanwhile are told to the input method once it is sent: it
+    // expects one selection update per edit, and takes any other for the user moving the cursor.
+    private boolean sending = false;
 
-    ImeEditor(@NonNull Target target, @NonNull Scheduler scheduler, @NonNull SelectionListener selectionListener) {
+    ImeEditor(@NonNull Target target, @NonNull SelectionListener selectionListener) {
         this.target = target;
-        this.scheduler = scheduler;
         this.selectionListener = selectionListener;
     }
 
@@ -145,79 +124,68 @@ final class ImeEditor {
             forgetText();
             return;
         }
-        // WebKit keeps a space typed at the end of a contenteditable element as a no-break space, so the report would
-        // never match the space that was typed. LatinIME doesn't take a no-break space for a word separator either.
+        // WebKit keeps a space typed at the end of a contenteditable element as a no-break space. LatinIME doesn't
+        // take a no-break space for a word separator.
         text = text.replace('\u00A0', ' ');
         hidden = false;
-        reportedText = text;
-        reportedSelectionStart = clamp(Math.min(cursor, anchor), 0, text.length());
-        reportedSelectionEnd = clamp(Math.max(cursor, anchor), 0, text.length());
-        if (editPending) {
-            if (!reportedText.equals(this.text) || reportedSelectionStart != selectionStart ||
-                reportedSelectionEnd != selectionEnd)
-                return;
-            // A report can also match an older edit, when the same state comes up twice in a row ("a", "", "a").
-            // The reports for the edits after it are then applied as they come, until WebKit catches up.
-            editPending = false;
-            commitPending = false;
-            scheduler.cancel(editConfirmationTimeout);
-        }
-        applyReport();
+        setText(text, clamp(Math.min(cursor, anchor), 0, text.length()),
+                clamp(Math.max(cursor, anchor), 0, text.length()));
+        if (!sending)
+            notifySelectionChanged();
     }
 
     /**
-     * A field lost or got focus. Nothing carries over: WebKit forgets what it reported too, and reports the next field
-     * from scratch, and WPEInputMethodContextAndroid forgets its preedit, since WebKit ignores a preedit while no
-     * field is focused.
+     * A field lost or got focus. Nothing carries over: WebKit reports the next field from scratch, and
+     * WPEInputMethodContextAndroid forgets its preedit, since WebKit ignores a preedit while no field is focused.
      */
     void reset() {
         forgetText();
         clearPreedit();
+        notifiedSelection = null;
     }
 
-    /** WebKit ended the composition itself and kept its text, as finishComposingText() does. */
+    /** WebKit ended the composition itself. Its report says what the field has now. */
     void onPreeditReset() {
         if (preedit == null)
             return;
-        String committed = preedit;
         clearPreedit();
-        replaceSelection(committed);
         notifySelectionChanged();
     }
 
     boolean commitText(@Nullable CharSequence text, int newCursorPosition) {
+        return send(() -> commitTextNow(text, newCursorPosition));
+    }
+
+    private boolean commitTextNow(@Nullable CharSequence text, int newCursorPosition) {
         String newText = text != null ? text.toString() : "";
         // WebKit's commit replaces the preedit, or the selection when nothing is being composed. It ignores an empty
         // commit then, so a selection is deleted instead.
         if (preedit == null && newText.isEmpty()) {
-            if (!hidden && selectionEnd > selectionStart) {
+            if (!hidden && selectionEnd > selectionStart)
                 target.deleteSurrounding(0, selectionEnd - selectionStart);
-                replaceSelection("");
-                notifySelectionChanged();
-            }
             return true;
         }
-        target.commitText(newText);
+        // The report comes back while the commit is sent, without the preedit.
         clearPreedit();
         // newCursorPosition is not followed: WebKit leaves the cursor after the committed text.
-        replaceSelection(newText);
-        commitPending = editPending;
-        notifySelectionChanged();
+        target.commitText(newText);
         return true;
     }
 
     boolean setComposingText(@Nullable CharSequence text, int newCursorPosition) {
+        return send(() -> setComposingTextNow(text, newCursorPosition));
+    }
+
+    private boolean setComposingTextNow(@Nullable CharSequence text, int newCursorPosition) {
         String newText = text != null ? text.toString() : "";
         // An empty preedit is only kept while composing, as WPEInputMethodContextAndroid does.
         if (preedit == null && newText.isEmpty())
             return true;
         int cursor = preeditCursorOffset(newText.length(), newCursorPosition);
-        target.setPreedit(newText, cursor);
-        if (preedit == null)
-            replaceSelection("");
+        // A new composition replaces the selection: WebKit reports the field without it while the preedit is sent.
         preedit = newText;
         preeditCursor = cursor;
-        notifySelectionChanged();
+        target.setPreedit(newText, cursor);
         return true;
     }
 
@@ -227,6 +195,10 @@ final class ImeEditor {
      * are in the text the input method sees, with the composing text in it.
      */
     boolean setComposingRegion(int start, int end) {
+        return send(() -> setComposingRegionNow(start, end));
+    }
+
+    private boolean setComposingRegionNow(int start, int end) {
         int regionStart = Math.min(start, end);
         int regionEnd = Math.max(start, end);
         if (regionStart == regionEnd)
@@ -236,21 +208,13 @@ final class ImeEditor {
         // Without the text there is nothing to compose over, and a selection would be replaced by the composition.
         if (hidden || regionStart < 0 || regionEnd > text.length() || selectionStart != selectionEnd)
             return false;
-        // Nor while a commit is on its way: WebKit would delete the word before the commit moves its caret, and the
-        // positions come from text it hasn't confirmed, which is wrong if the page changes what is typed.
-        if (commitPending)
-            return false;
 
         String word = text.substring(regionStart, regionEnd);
         int cursor = clamp(selectionStart - regionStart, 0, word.length());
-        // WebKit sends a delete straight away, and queues a preedit behind earlier key events, so they arrive in this
-        // order.
         target.deleteSurrounding(regionStart - selectionStart, word.length());
-        target.setPreedit(word, cursor);
-        recordEdit(text.substring(0, regionStart) + text.substring(regionEnd), regionStart, regionStart);
         preedit = word;
         preeditCursor = cursor;
-        notifySelectionChanged();
+        target.setPreedit(word, cursor);
         return true;
     }
 
@@ -260,6 +224,10 @@ final class ImeEditor {
      * there is no way to commit anywhere else.
      */
     boolean replaceText(int start, int end, @Nullable CharSequence text) {
+        return send(() -> replaceTextNow(start, end, text));
+    }
+
+    private boolean replaceTextNow(int start, int end, @Nullable CharSequence text) {
         if (start != end)
             return setComposingRegion(start, end) && commitText(text, 1);
         if (hidden || isComposing() || start != selectionStart || selectionStart != selectionEnd)
@@ -268,22 +236,23 @@ final class ImeEditor {
     }
 
     boolean finishComposingText() {
-        target.finishPreedit();
-        if (preedit == null)
-            return true;
-        // WebKit commits the preedit text and leaves the cursor after it.
-        String committed = preedit;
+        return send(() -> finishComposingTextNow());
+    }
+
+    private boolean finishComposingTextNow() {
+        // WebKit commits the preedit text, and reports it while the preedit is finished.
         clearPreedit();
-        replaceSelection(committed);
-        commitPending = editPending;
-        notifySelectionChanged();
+        target.finishPreedit();
         return true;
     }
 
     boolean deleteSurroundingText(int beforeLength, int afterLength) {
+        return send(() -> deleteSurroundingTextNow(beforeLength, afterLength));
+    }
+
+    private boolean deleteSurroundingTextNow(int beforeLength, int afterLength) {
         // Without the text, or while composing, the offsets can't be worked out: WebKit counts them from its caret,
-        // which is inside the composition, and the report leaves the composition out. Send them as asked, and let
-        // the next report set the text right.
+        // which is inside the composition, and the report leaves the composition out. Send them as asked.
         if (hidden || isComposing()) {
             if (beforeLength > 0)
                 target.deleteSurrounding(-beforeLength, beforeLength);
@@ -302,24 +271,23 @@ final class ImeEditor {
         // WebKit counts the offset from the start of the selection, and replaces the selection with the range it
         // deletes. So delete the text after the selection first, while the start of the selection still says where
         // that is. The selection is not kept, unlike what Android asks: the cursor ends up where text was deleted.
-        int cursor = selectionStart;
+        int start = selectionStart;
+        int end = selectionEnd;
+        int cursor = start;
         if (after > 0) {
-            target.deleteSurrounding(selectionEnd - selectionStart, after);
-            cursor = selectionEnd;
+            target.deleteSurrounding(end - start, after);
+            cursor = end;
         }
-        if (before > 0) {
-            target.deleteSurrounding(selectionStart - before - cursor, before);
-            cursor = selectionStart - before;
-        }
-
-        recordEdit(text.substring(0, selectionStart - before) + text.substring(selectionStart, selectionEnd) +
-                       text.substring(selectionEnd + after),
-                   cursor, cursor);
-        notifySelectionChanged();
+        if (before > 0)
+            target.deleteSurrounding(start - before - cursor, before);
         return true;
     }
 
     boolean setSelection(int start, int end) {
+        return send(() -> setSelectionNow(start, end));
+    }
+
+    private boolean setSelectionNow(int start, int end) {
         if (hidden)
             return true;
         // Like BaseInputConnection, ignore positions outside the text.
@@ -328,15 +296,10 @@ final class ImeEditor {
             return true;
         if (Math.min(start, end) == getSelectionStart() && Math.max(start, end) == getSelectionEnd())
             return true;
-        // A delete-surrounding with a count of 0 moves the cursor, but there is no way to select. Nor to move the
-        // cursor while composing: WebKit ignores a preedit update that only moves it. Nor while a commit is on its
-        // way, as for setComposingRegion().
-        if (start != end || isComposing() || commitPending)
+        // WebKit removes the preedit first, and the input method would have to send it again.
+        if (isComposing())
             return false;
-
-        target.deleteSurrounding(start - selectionStart, 0);
-        recordEdit(this.text, start, start);
-        notifySelectionChanged();
+        target.setSelection(start - selectionStart, end - selectionStart);
         return true;
     }
 
@@ -363,6 +326,23 @@ final class ImeEditor {
         return newCursorPosition > 0 ? length : 0;
     }
 
+    private interface Edit {
+        boolean send();
+    }
+
+    // Sends an edit, possibly made of others, and tells the input method where the selection is once it is sent.
+    private boolean send(@NonNull Edit edit) {
+        if (sending)
+            return edit.send();
+        sending = true;
+        try {
+            return edit.send();
+        } finally {
+            sending = false;
+            notifySelectionChanged();
+        }
+    }
+
     private boolean isComposing() { return preedit != null && !preedit.isEmpty(); }
 
     private void clearPreedit() {
@@ -370,36 +350,8 @@ final class ImeEditor {
         preeditCursor = 0;
     }
 
-    // Replaces the selection with text, as WebKit does, and leaves the cursor after it.
-    private void replaceSelection(@NonNull String newText) {
-        // Nothing changes then, and WebKit wouldn't report anything.
-        if (hidden || (newText.isEmpty() && selectionStart == selectionEnd))
-            return;
-        recordEdit(text.substring(0, selectionStart) + newText + text.substring(selectionEnd),
-                   selectionStart + newText.length(), selectionStart + newText.length());
-    }
-
-    private void recordEdit(@NonNull String text, int selectionStart, int selectionEnd) {
-        setText(text, selectionStart, selectionEnd);
-        // Counted from the last edit: WebKit reports the edits in order, so while they keep coming, the report for
-        // the last one is still on its way, however slow the page is.
-        editPending = true;
-        scheduler.cancel(editConfirmationTimeout);
-        scheduler.postDelayed(editConfirmationTimeout, EDIT_CONFIRMATION_TIMEOUT_MS);
-    }
-
-    private void applyReport() {
-        setText(reportedText, reportedSelectionStart, reportedSelectionEnd);
-        notifySelectionChanged();
-    }
-
     private void forgetText() {
         hidden = true;
-        editPending = false;
-        commitPending = false;
-        scheduler.cancel(editConfirmationTimeout);
-        reportedText = "";
-        reportedSelectionStart = reportedSelectionEnd = 0;
         setText("", 0, 0);
     }
 
@@ -410,9 +362,13 @@ final class ImeEditor {
     }
 
     private void notifySelectionChanged() {
-        if (!hidden)
-            selectionListener.onSelectionChanged(getSelectionStart(), getSelectionEnd(), getComposingStart(),
-                                                 getComposingEnd());
+        if (hidden)
+            return;
+        int[] selection = {getSelectionStart(), getSelectionEnd(), getComposingStart(), getComposingEnd()};
+        if (java.util.Arrays.equals(selection, notifiedSelection))
+            return;
+        notifiedSelection = selection;
+        selectionListener.onSelectionChanged(selection[0], selection[1], selection[2], selection[3]);
     }
 
     private static int clamp(int value, int min, int max) { return Math.max(min, Math.min(value, max)); }

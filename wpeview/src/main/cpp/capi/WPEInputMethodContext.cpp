@@ -248,6 +248,7 @@ public:
     {
         registerNativeMethods(JNI::NativeMethod<void(jlong, jstring)>("nativeCommitText", nativeCommitText),
             JNI::NativeMethod<void(jlong, jint, jint)>("nativeDeleteSurrounding", nativeDeleteSurrounding),
+            JNI::NativeMethod<void(jlong, jint, jint)>("nativeSetSelection", nativeSetSelection),
             JNI::NativeMethod<void(jlong, jstring, jint)>("nativeSetPreedit", nativeSetPreedit),
             JNI::NativeMethod<void(jlong)>("nativeFinishPreedit", nativeFinishPreedit),
             JNI::NativeMethod<void(jlong, JNIWPEInputMethodContextListener)>("nativeSetListener", nativeSetListener),
@@ -282,6 +283,12 @@ private:
     {
         wpe_input_method_context_android_delete_surrounding(
             JNI::from_jlong<WPEInputMethodContextAndroid>(nativePtr), offset, static_cast<unsigned int>(count));
+    }
+
+    static void nativeSetSelection(JNIEnv*, jobject, jlong nativePtr, jint start, jint end)
+    {
+        wpe_input_method_context_android_set_selection(
+            JNI::from_jlong<WPEInputMethodContextAndroid>(nativePtr), static_cast<int>(start), static_cast<int>(end));
     }
 
     static void nativeSetListener(JNIEnv* env, jobject, jlong nativePtr, JNIWPEInputMethodContextListener listener)

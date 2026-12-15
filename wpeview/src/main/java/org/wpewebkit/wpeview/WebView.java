@@ -175,6 +175,11 @@ public class WebView extends FrameLayout {
                     imContext.deleteSurrounding(offset, count);
             }
             @Override
+            public void setSelection(int start, int end) {
+                if (imContext != null)
+                    imContext.setSelection(start, end);
+            }
+            @Override
             public void setPreedit(@NonNull String text, int cursorOffset) {
                 if (imContext != null)
                     imContext.setPreedit(text, cursorOffset);
@@ -183,18 +188,6 @@ public class WebView extends FrameLayout {
             public void finishPreedit() {
                 if (imContext != null)
                     imContext.finishPreedit();
-            }
-        },
-        // Not View.postDelayed(), which holds the task back while the view is detached.
-        new ImeEditor.Scheduler() {
-            private final Handler handler = new Handler(Looper.getMainLooper());
-            @Override
-            public void postDelayed(@NonNull Runnable task, long delayMillis) {
-                handler.postDelayed(task, delayMillis);
-            }
-            @Override
-            public void cancel(@NonNull Runnable task) {
-                handler.removeCallbacks(task);
             }
         },
         this::onImeSelectionChanged);
