@@ -70,9 +70,10 @@ final class ImeEditor {
     private boolean hidden = true;
     // What the input method was told last, so that it isn't told the same twice.
     private int[] notifiedSelection = null;
-    // An edit is being sent. Reports that come back meanwhile are told to the input method once it is sent: it
-    // expects one selection update per edit, and takes any other for the user moving the cursor.
-    private boolean sending = false;
+    // How deep the batch edits go: the input method's own, and one for each edit being sent. The input method is told
+    // the selection once the outer batch ends: it expects one selection update per edit or batch, and takes any other
+    // for the user moving the cursor.
+    private int batchDepth = 0;
 
     ImeEditor(@NonNull Target target, @NonNull SelectionListener selectionListener) {
         this.target = target;
@@ -130,8 +131,7 @@ final class ImeEditor {
         hidden = false;
         setText(text, clamp(Math.min(cursor, anchor), 0, text.length()),
                 clamp(Math.max(cursor, anchor), 0, text.length()));
-        if (!sending)
-            notifySelectionChanged();
+        notifySelectionChanged();
     }
 
     /**
@@ -142,6 +142,7 @@ final class ImeEditor {
         forgetText();
         clearPreedit();
         notifiedSelection = null;
+        batchDepth = 0;
     }
 
     /**
@@ -151,6 +152,19 @@ final class ImeEditor {
     void onFieldFocused() {
         clearPreedit();
         notifiedSelection = null;
+        batchDepth = 0;
+    }
+
+    /** The input method starts a batch of edits. Batches nest. */
+    void beginBatchEdit() { batchDepth++; }
+
+    /** The input method ends a batch of edits. Returns whether a batch is still open. */
+    boolean endBatchEdit() {
+        if (batchDepth == 0)
+            return false;
+        batchDepth--;
+        notifySelectionChanged();
+        return batchDepth > 0;
     }
 
     /** WebKit ended the composition itself. Its report says what the field has now. */
@@ -339,16 +353,14 @@ final class ImeEditor {
         boolean send();
     }
 
-    // Sends an edit, possibly made of others, and tells the input method where the selection is once it is sent.
+    // Sends an edit, possibly made of others, as a batch: the input method is told where the selection is once it is
+    // sent.
     private boolean send(@NonNull Edit edit) {
-        if (sending)
-            return edit.send();
-        sending = true;
+        beginBatchEdit();
         try {
             return edit.send();
         } finally {
-            sending = false;
-            notifySelectionChanged();
+            endBatchEdit();
         }
     }
 
@@ -371,7 +383,7 @@ final class ImeEditor {
     }
 
     private void notifySelectionChanged() {
-        if (hidden)
+        if (hidden || batchDepth > 0)
             return;
         int[] selection = {getSelectionStart(), getSelectionEnd(), getComposingStart(), getComposingEnd()};
         if (java.util.Arrays.equals(selection, notifiedSelection))

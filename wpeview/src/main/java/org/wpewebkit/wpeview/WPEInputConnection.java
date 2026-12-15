@@ -42,6 +42,8 @@ public class WPEInputConnection extends BaseInputConnection {
     private final WebView webView;
     private final int pageGeneration;
     private final ImeEditor editor;
+    // The input method's batch edits on this connection that are still open.
+    private int batchEditNesting = 0;
 
     public WPEInputConnection(@NonNull WebView webView, boolean fullEditor) {
         super(webView, fullEditor);
@@ -52,8 +54,29 @@ public class WPEInputConnection extends BaseInputConnection {
 
     @Override
     public void closeConnection() {
+        while (batchEditNesting > 0)
+            endBatchEdit();
         super.closeConnection();
         webView.onInputConnectionClosed();
+    }
+
+    // The input method is told the selection once, when its outer batch edit ends, as EditText does.
+    @Override
+    public boolean beginBatchEdit() {
+        if (!isCurrent())
+            return false;
+        batchEditNesting++;
+        editor.beginBatchEdit();
+        return true;
+    }
+
+    @Override
+    public boolean endBatchEdit() {
+        if (batchEditNesting == 0)
+            return false;
+        batchEditNesting--;
+        editor.endBatchEdit();
+        return batchEditNesting > 0;
     }
 
     // Whether the page that the connection was made for is still the one the WebView shows.

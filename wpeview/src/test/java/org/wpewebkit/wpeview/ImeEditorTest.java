@@ -299,6 +299,43 @@ public class ImeEditorTest {
     }
 
     @Test
+    public void testOneSelectionUpdatePerBatchEdit() {
+        // Gboard's autocorrection: the corrected word and a space, in one batch.
+        editor.setComposingText("hello", 1);
+        selectionUpdates.clear();
+        editor.beginBatchEdit();
+        editor.commitText("Hello", 1);
+        editor.beginBatchEdit();
+        editor.commitText(" ", 1);
+        assertTrue("The outer batch is still open", editor.endBatchEdit());
+        assertSelectionUpdates();
+        assertState("Hello ", 6, 6);
+        assertFalse(editor.endBatchEdit());
+        assertSelectionUpdates("6,6 composing -1,-1");
+        assertFalse("No batch is open", editor.endBatchEdit());
+    }
+
+    @Test
+    public void testPageChangeDuringABatchEditIsToldAtItsEnd() {
+        editor.beginBatchEdit();
+        webKit.setField("abc", 3, 3);
+        assertState("abc", 3, 3);
+        assertSelectionUpdates();
+        editor.endBatchEdit();
+        assertSelectionUpdates("3,3 composing -1,-1");
+    }
+
+    @Test
+    public void testFocusChangeEndsTheBatchEdits() {
+        editor.beginBatchEdit();
+        editor.reset();
+        webKit.reported = null;
+        webKit.setField("abc", 3, 3);
+        assertSelectionUpdates("3,3 composing -1,-1");
+        assertFalse(editor.endBatchEdit());
+    }
+
+    @Test
     public void testRejectedEditLeavesTheText() {
         // <input maxlength=3>: the page rejects the "d", and WebKit reports nothing new.
         setField("abc", 3, 3);
