@@ -335,6 +335,22 @@ public class ImeEditorTest {
     }
 
     @Test
+    public void testFocusKeepsTheTextWebKitReportedBeforeIt() {
+        // WebKit reports the newly focused field, then tells the focus. An empty field is known to be empty.
+        setField("abc", 3, 3);
+        editor.setComposingText("d", 1);
+        editor.reset();
+        webKit.preedit = null;
+        webKit.reported = null;
+        webKit.setField("", 0, 0);
+        selectionUpdates.clear();
+        editor.onFieldFocused();
+        assertTrue(editor.isTextKnown());
+        assertState("", 0, 0);
+        assertComposing(-1, -1);
+    }
+
+    @Test
     public void testPreeditResetKeepsTheText() {
         // WebKit ended the composition itself and kept its text: its report says what the field has.
         setField("abc", 3, 3);

@@ -1850,7 +1850,10 @@ public class WebView extends FrameLayout {
 
     // The page tells when its field gains or loses the focus. Package-private: called by the page.
     void onImeFieldFocused(boolean focused) {
-        imeEditor.reset();
+        if (focused)
+            imeEditor.onFieldFocused();
+        else
+            imeEditor.reset();
         if (wpeToplevel == null)
             return;
         endTextInput();

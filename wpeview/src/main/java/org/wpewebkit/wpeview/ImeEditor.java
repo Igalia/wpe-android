@@ -135,11 +135,20 @@ final class ImeEditor {
     }
 
     /**
-     * A field lost or got focus. Nothing carries over: WebKit reports the next field from scratch, and
+     * The field lost focus, or the page left. Nothing carries over: WebKit reports the next field from scratch, and
      * WPEInputMethodContextAndroid forgets its preedit, since WebKit ignores a preedit while no field is focused.
      */
     void reset() {
         forgetText();
+        clearPreedit();
+        notifiedSelection = null;
+    }
+
+    /**
+     * A field got focus. WebKit reports the text of the field before it tells the focus, and may not report it again
+     * until it changes, so the text is kept. The preedit is not: WPEInputMethodContextAndroid forgets it.
+     */
+    void onFieldFocused() {
         clearPreedit();
         notifiedSelection = null;
     }
