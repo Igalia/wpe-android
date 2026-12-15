@@ -76,25 +76,25 @@ public class WPEInputConnection extends BaseInputConnection {
     @Override
     @Nullable
     public CharSequence getTextBeforeCursor(int n, int flags) {
-        return n >= 0 ? editor.getTextBeforeCursor(n) : null;
+        return n >= 0 && isCurrent() ? editor.getTextBeforeCursor(n) : null;
     }
 
     @Override
     @Nullable
     public CharSequence getTextAfterCursor(int n, int flags) {
-        return n >= 0 ? editor.getTextAfterCursor(n) : null;
+        return n >= 0 && isCurrent() ? editor.getTextAfterCursor(n) : null;
     }
 
     @Override
     @Nullable
     public CharSequence getSelectedText(int flags) {
-        return editor.getSelectedText();
+        return isCurrent() ? editor.getSelectedText() : null;
     }
 
     @Override
     @Nullable
     public SurroundingText getSurroundingText(int beforeLength, int afterLength, int flags) {
-        if (beforeLength < 0 || afterLength < 0)
+        if (beforeLength < 0 || afterLength < 0 || !isCurrent())
             return null;
         String before = editor.getTextBeforeCursor(beforeLength);
         String selected = editor.getSelectedText();
@@ -110,6 +110,10 @@ public class WPEInputConnection extends BaseInputConnection {
 
     @Override
     public boolean setSelection(int start, int end) {
+        if (!isCurrent())
+            return false;
+        if (!webView.onKeyboardEdit(false))
+            return true;
         return editor.setSelection(start, end);
     }
 
@@ -142,6 +146,10 @@ public class WPEInputConnection extends BaseInputConnection {
 
     @Override
     public boolean setComposingRegion(int start, int end) {
+        if (!isCurrent())
+            return false;
+        if (!webView.onKeyboardEdit(false))
+            return true;
         return editor.setComposingRegion(start, end);
     }
 
@@ -150,6 +158,10 @@ public class WPEInputConnection extends BaseInputConnection {
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     public boolean replaceText(int start, int end, @NonNull CharSequence text, int newCursorPosition,
                                @Nullable TextAttribute textAttribute) {
+        if (!isCurrent())
+            return false;
+        if (!webView.onKeyboardEdit(true))
+            return true;
         return editor.replaceText(start, end, text);
     }
 
