@@ -1,19 +1,30 @@
-name: JNI Tests
-on: workflow_call
+name: Test JNI
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
-  check-jni:
+  test-jni:
+    # The self-hosted runner has no clang-tidy, which the build uses if it finds it.
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-      - name: Java™ Setup
-        uses: actions/setup-java@v5
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
-      - name: Check JNI
+
+      - name: Run the JNI tests
+        working-directory: tools/jni-test
         run: |
-          cd tools/jni-test && \
-          cmake -S. -Bbuild && \
+          cmake -S. -Bbuild
           cmake --build build --target run

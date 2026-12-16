@@ -1,62 +1,60 @@
 name: Build
+
 on:
   workflow_call:
     inputs:
       build_type:
+        description: Debug or Release
         required: true
         type: string
       runner:
-        default: ubuntu-24.04
+        description: Runner labels as JSON
+        default: '"ubuntu-24.04"'
         type: string
 
+permissions:
+  contents: read
+
 jobs:
-  build-code:
-    runs-on: ${{ inputs.runner }}
+  build:
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 60
     steps:
-      - name: Carve-out Disk Space
-        if: runner.environment == 'github-hosted'
-        run: |
-          sudo rm -rf /usr/share/{dotnet,swift} /usr/local/.ghcup /usr/local/julia*
-          sudo rm -rf /usr/local/share/{chromium,powershell} /opt/{microsoft,google,az}
-      - name: Checkout
-        uses: actions/checkout@v6
-      - name: Fetch Dependencies (WPE Bootstrap)
-        run: python3 tools/scripts/bootstrap.py -a all
-      - name: Set up Python
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-      - name: Java™ Setup
-        uses: actions/setup-java@v5
+      - name: Check out
+        uses: actions/checkout@v7
         with:
-          distribution: temurin
-          java-version: 17
-      - name: Gradle Setup
-        uses: gradle/actions/setup-gradle@v6
+          persist-credentials: false
+
+      - name: Set up the Android build
+        uses: ./.github/actions/setup-android-build
         with:
-          cache-provider: basic
-          cache-disabled: ${{ runner.environment == 'self-hosted' }}
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          log-accepted-android-sdk-licenses: false
-          packages: "platform-tools cmake;3.31.1"
-      - name: Build Project
-        run: ./gradlew assemble${{ inputs.build_type }}
-      - name: Check 16 KB Page Alignment
+          free_disk_space: true
+
+      - name: Build
+        env:
+          BUILD_TYPE: ${{ inputs.build_type }}
+        run: ./gradlew "assemble$BUILD_TYPE"
+
+      - name: Check the 16 KB page alignment
         run: python3 tools/scripts/check-16kb-alignment.py tools/*/build/outputs/apk/*/*.apk
-      - name: Save MiniBrowser Artifacts
-        uses: actions/upload-artifact@v6
+
+      - name: Upload MiniBrowser
+        uses: actions/upload-artifact@v7
         with:
           name: minibrowser-${{ inputs.build_type }}
           path: tools/minibrowser/build/outputs/apk/**/*.apk
-      - name: Save Mediaplayer Artifacts
-        uses: actions/upload-artifact@v6
+          if-no-files-found: error
+
+      - name: Upload MediaPlayer
+        uses: actions/upload-artifact@v7
         with:
           name: mediaplayer-${{ inputs.build_type }}
           path: tools/mediaplayer/build/outputs/apk/**/*.apk
-      - name: Save WebDriver Artifacts
-        uses: actions/upload-artifact@v6
+          if-no-files-found: error
+
+      - name: Upload WebDriver
+        uses: actions/upload-artifact@v7
         with:
           name: webdriver-${{ inputs.build_type }}
           path: tools/webdriver/build/outputs/apk/**/*.apk
+          if-no-files-found: error

@@ -1,24 +1,34 @@
 name: Build Feature Branch
+
 on:
   pull_request:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  check:
+  check-format:
     uses: ./.github/workflows/check-pr-format.yml
+
   test-jni:
     uses: ./.github/workflows/test-jni.yml
+
   lint:
     uses: ./.github/workflows/lint.yml
     with:
-      build_type: Debug
-      runner: self-hosted
+      runner: '["self-hosted", "wpe-android"]'
+
   test:
     needs: lint
     uses: ./.github/workflows/test.yml
     with:
-      runner: self-hosted
+      runner: '["self-hosted", "wpe-android"]'
+
   build:
     needs: [lint, test, test-jni]
     strategy:
@@ -27,4 +37,4 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       build_type: ${{ matrix.build_type }}
-      runner: self-hosted
+      runner: '["self-hosted", "wpe-android"]'

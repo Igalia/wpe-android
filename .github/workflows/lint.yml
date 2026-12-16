@@ -1,40 +1,28 @@
 name: Lint
+
 on:
   workflow_call:
     inputs:
-      build_type:
-        required: true
-        type: string
       runner:
-        default: ubuntu-24.04
+        description: Runner labels as JSON
+        default: '"ubuntu-24.04"'
         type: string
 
+permissions:
+  contents: read
+
 jobs:
-  lint-checks:
-      runs-on: ${{ inputs.runner }}
-      steps:
-        - name: Checkout
-          uses: actions/checkout@v6
-        - name: Fetch Dependencies (WPE Bootstrap)
-          run: python3 tools/scripts/bootstrap.py -a all
-        - name: Set up Python
-          run: |
-            python3 -m venv "$RUNNER_TEMP/venv"
-            echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-        - name: Java™ Setup
-          uses: actions/setup-java@v5
-          with:
-            distribution: temurin
-            java-version: 17
-        - name: Gradle Setup
-          uses: gradle/actions/setup-gradle@v6
-          with:
-            cache-provider: basic
-            cache-disabled: ${{ runner.environment == 'self-hosted' }}
-        - name: Setup Android SDK
-          uses: android-actions/setup-android@v4
-          with:
-            log-accepted-android-sdk-licenses: false
-            packages: "platform-tools cmake;3.31.1"
-        - name: Lint checks
-          run: ./gradlew lint${{ inputs.build_type }}
+  lint:
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up the Android build
+        uses: ./.github/actions/setup-android-build
+
+      - name: Lint
+        run: ./gradlew lintDebug

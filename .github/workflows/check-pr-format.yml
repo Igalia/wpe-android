@@ -1,29 +1,35 @@
-name: Check PR Formatting
-on: workflow_call
+name: Check PR Format
+
+on:
+  workflow_call:
+
+permissions: {}
 
 jobs:
   check-format:
+    # The self-hosted runner has no free-threaded Python.
     runs-on: ubuntu-24.04
-    permissions: { }
+    timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - name: Check out
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Fetch Git History
+
+      - name: Fetch the base branch
         run: |
           git fetch --no-tags --prune --depth=1 \
-            origin +refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}
-      - name: Setup Python
+            origin "+refs/heads/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF"
+
+      - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: 3.13t
           cache: pip
-          cache-dependency-path: |
-            tools/scripts/requirements.lock
-      - name: Install Python Dependencies
-        run: |
-          pip install -r tools/scripts/requirements.lock
-      - name: Check
-        run: |
-          tools/scripts/check-format.py --diff-format origin/${{ github.base_ref }}
+          cache-dependency-path: tools/scripts/requirements.lock
+
+      - name: Install the Python dependencies
+        run: pip install -r tools/scripts/requirements.lock
+
+      - name: Check the format
+        run: tools/scripts/check-format.py --diff-format "origin/$GITHUB_BASE_REF"

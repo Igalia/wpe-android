@@ -1,0 +1,55 @@
+name: Set up the Android build
+description: Set up Python, Java, the Android SDK and Gradle, and fetch WPE WebKit.
+
+inputs:
+  arch:
+    description: Architecture to fetch WPE WebKit for, or all
+    default: all
+  free_disk_space:
+    description: Whether to remove unused software from GitHub-hosted runners
+    default: "false"
+  gradle_cache:
+    description: Whether GitHub-hosted runners may use the Gradle cache
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Free disk space
+      if: inputs.free_disk_space == 'true' && runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        sudo rm -rf /usr/share/{dotnet,swift} /usr/local/.ghcup /usr/local/julia*
+        sudo rm -rf /usr/local/share/{chromium,powershell} /opt/{microsoft,google,az}
+
+    # The Gradle build runs pip, which the system Python of the self-hosted runner refuses (PEP 668).
+    - name: Set up Python
+      shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/venv"
+        echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+    - name: Set up Java
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - name: Set up the Android SDK
+      uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      with:
+        log-accepted-android-sdk-licenses: false
+        packages: platform-tools cmake;3.31.1
+
+    # The Gradle home of the self-hosted runner persists, so it needs no cache.
+    - name: Set up Gradle
+      uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      with:
+        cache-provider: basic
+        cache-disabled: ${{ inputs.gradle_cache != 'true' || runner.environment == 'self-hosted' }}
+
+    - name: Fetch WPE WebKit
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: python3 tools/scripts/bootstrap.py -a "$ARCH"
