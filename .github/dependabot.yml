@@ -1,0 +1,16 @@
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    # The root only covers the workflows.
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    # A broken or tampered release is usually withdrawn within a week.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
