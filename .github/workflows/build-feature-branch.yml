@@ -13,9 +13,12 @@ jobs:
     uses: ./.github/workflows/lint.yml
     with:
       build_type: Debug
+      runner: self-hosted
   test:
     needs: lint
     uses: ./.github/workflows/test.yml
+    with:
+      runner: self-hosted
   build:
     needs: [lint, test, test-jni]
     strategy:
@@ -24,3 +27,4 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       build_type: ${{ matrix.build_type }}
+      runner: self-hosted

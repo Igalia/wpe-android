@@ -5,15 +5,22 @@ on:
       build_type:
         required: true
         type: string
+      runner:
+        default: ubuntu-24.04
+        type: string
 
 jobs:
   lint-checks:
-      runs-on: ubuntu-24.04
+      runs-on: ${{ inputs.runner }}
       steps:
         - name: Checkout
           uses: actions/checkout@v6
         - name: Fetch Dependencies (WPE Bootstrap)
           run: python3 tools/scripts/bootstrap.py -a all
+        - name: Set up Python
+          run: |
+            python3 -m venv "$RUNNER_TEMP/venv"
+            echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
         - name: Java™ Setup
           uses: actions/setup-java@v5
           with:
@@ -23,6 +30,7 @@ jobs:
           uses: gradle/actions/setup-gradle@v6
           with:
             cache-provider: basic
+            cache-disabled: ${{ runner.environment == 'self-hosted' }}
         - name: Setup Android SDK
           uses: android-actions/setup-android@v4
           with:

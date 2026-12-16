@@ -7,50 +7,31 @@ on:
     types:
       - completed
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: self-hosted
     strategy:
       matrix:
         api-level: [35]
         arch: [x86_64]
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     steps:
-      - name: Carve-out Disk Space
-        run: |
-          sudo rm -rf /usr/share/{dotnet,swift} /usr/local/.ghcup /usr/local/julia*
-          sudo rm -rf /usr/local/share/{chromium,powershell} /opt/{microsoft,google,az}
-
       - name: checkout
         uses: actions/checkout@v6
 
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: AVD cache
-        uses: actions/cache@v5
-        id: avd-cache
+      - name: Java™ Setup
+        uses: actions/setup-java@v5
         with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: avd-${{ matrix.api-level }}
+          distribution: temurin
+          java-version: 17
 
-      - name: Create AVD and generate snapshot for caching
-        if: steps.avd-cache.outputs.cache-hit != 'true'
-        uses: reactivecircus/android-emulator-runner@v2
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
         with:
-          api-level: ${{ matrix.api-level }}
-          arch: ${{ matrix.arch }}
-          emulator-build: 14788078
-          cmake: 3.31.1
-          force-avd-creation: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          disable-animations: false
-          script: echo "Generated AVD snapshot for caching."
+          log-accepted-android-sdk-licenses: false
 
       - name: Download latest WebDriver Preview
         run: wget https://github.com/Igalia/wpe-android/releases/download/latest-preview/webdriver-latest.apk -O webdriver-latest.apk
@@ -63,7 +44,7 @@ jobs:
           arch: ${{ matrix.arch }}
           emulator-build: 14788078
           cmake: 3.31.1
-          force-avd-creation: false
+          force-avd-creation: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |

@@ -1,16 +1,26 @@
 name: Test
-on: workflow_call
+on:
+  workflow_call:
+    inputs:
+      runner:
+        default: ubuntu-24.04
+        type: string
 
 jobs:
   instrumentation-tests:
-      runs-on: ubuntu-24.04
+      runs-on: ${{ inputs.runner }}
       steps:
         - name: Carve-out Disk Space
+          if: runner.environment == 'github-hosted'
           run: |
             sudo rm -rf /usr/share/{dotnet,swift} /usr/local/.ghcup /usr/local/julia*
             sudo rm -rf /usr/local/share/{chromium,powershell} /opt/{microsoft,google,az}
         - name: Checkout
           uses: actions/checkout@v6
+        - name: Set up Python
+          run: |
+            python3 -m venv "$RUNNER_TEMP/venv"
+            echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
         - name: Java™ Setup
           uses: actions/setup-java@v5
           with:
@@ -20,9 +30,16 @@ jobs:
           uses: gradle/actions/setup-gradle@v6
           with:
             cache-provider: basic
+            cache-disabled: ${{ runner.environment == 'self-hosted' }}
+        - name: Setup Android SDK
+          if: runner.environment == 'self-hosted'
+          uses: android-actions/setup-android@v4
+          with:
+            log-accepted-android-sdk-licenses: false
         - name: Fetch Dependencies (WPE Bootstrap)
           run: python3 tools/scripts/bootstrap.py -a x86_64
         - name: Enable KVM
+          if: runner.environment == 'github-hosted'
           run: |
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
             sudo udevadm control --reload-rules
@@ -35,7 +52,7 @@ jobs:
             emulator-build: 16428233
             cmake: 3.31.1
             target: google_apis
-            force-avd-creation: false
+            force-avd-creation: true
             emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
             disable-animations: true
             pre-emulator-launch-script: ./gradlew wpeview:assembleDebug wpeview:assembleDebugAndroidTest
