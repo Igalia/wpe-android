@@ -3,51 +3,59 @@ name: Publish GitHub Release
 on:
   workflow_dispatch:
     inputs:
-      draftRelease:
-        description: "Mark as draft"
-        required: true
+      draft_release:
+        description: Mark as draft
         default: true
         type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
     uses: ./.github/workflows/build.yml
     with:
       build_type: Debug
-  upload:
+
+  publish-release:
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - name: Check out
+        uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-      - name: Download Artifacts
-        uses: actions/download-artifact@v7
-      - name: Prepare Release
+          persist-credentials: false
+
+      - name: Download the artifacts
+        uses: actions/download-artifact@v8
+
+      - name: Prepare the release
         id: changelog
         run: |
-          awk -f .github/changelog-last-content.awk CHANGELOG.md > release-notes.md
-          eval "$(bash .github/changelog-last-version.sh CHANGELOG.md | tee -a "$GITHUB_OUTPUT")"
-          for item in minibrowser mediaplayer webdriver ; do
+          awk -f .github/scripts/changelog-last-content.awk CHANGELOG.md > release-notes.md
+          eval "$(bash .github/scripts/changelog-last-version.sh CHANGELOG.md | tee -a "$GITHUB_OUTPUT")"
+          for item in minibrowser mediaplayer webdriver; do
             mv -vf "$item-Debug/debug/$item-debug.apk" "wpe-android-$item-$RELEASE_WPE_WEBKIT_VERSION-$RELEASE_WPE_ANDROID_VERSION.apk"
           done
-      - name: Delete Artifacts
-        uses: geekyeggo/delete-artifact@v6
+
+      - name: Delete the artifacts
+        uses: geekyeggo/delete-artifact@176a747ab7e287e3ff4787bf8a148716375ca118 # v6.0.0
         with:
-          name: |
-            minibrowser-Debug
-            mediaplayer-Debug
-            webdriver-Debug
-      - name: Create Release
-        uses: softprops/action-gh-release@v3
+          name: "*-Debug"
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
-          name: "WPE Android ${{ steps.changelog.outputs.RELEASE_WPE_WEBKIT_VERSION }} (${{ steps.changelog.outputs.RELEASE_WPE_ANDROID_VERSION }})"
-          tag_name: "${{ steps.changelog.outputs.RELEASE_WPE_ANDROID_VERSION }}"
-          draft: ${{ inputs.draftRelease }}
+          name: WPE Android ${{ steps.changelog.outputs.RELEASE_WPE_WEBKIT_VERSION }} (${{ steps.changelog.outputs.RELEASE_WPE_ANDROID_VERSION }})
+          tag_name: ${{ steps.changelog.outputs.RELEASE_WPE_ANDROID_VERSION }}
+          draft: ${{ inputs.draft_release }}
           body_path: release-notes.md
           fail_on_unmatched_files: true
-          files: |
-            wpe-android-minibrowser-${{ steps.changelog.outputs.RELEASE_WPE_WEBKIT_VERSION }}-${{ steps.changelog.outputs.RELEASE_WPE_ANDROID_VERSION }}.apk
-            wpe-android-mediaplayer-${{ steps.changelog.outputs.RELEASE_WPE_WEBKIT_VERSION }}-${{ steps.changelog.outputs.RELEASE_WPE_ANDROID_VERSION }}.apk
-            wpe-android-webdriver-${{ steps.changelog.outputs.RELEASE_WPE_WEBKIT_VERSION }}-${{ steps.changelog.outputs.RELEASE_WPE_ANDROID_VERSION }}.apk
+          files: wpe-android-*.apk

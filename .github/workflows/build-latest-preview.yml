@@ -1,58 +1,68 @@
 name: Build Latest Preview
+
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
-  lint:
-    uses: ./.github/workflows/lint.yml
-    with:
-      build_type: Debug
-  test:
-    uses: ./.github/workflows/test.yml
   test-jni:
     uses: ./.github/workflows/test-jni.yml
+
+  lint:
+    uses: ./.github/workflows/lint.yml
+
+  test:
+    uses: ./.github/workflows/test.yml
+
   build:
     needs: [lint, test, test-jni]
     uses: ./.github/workflows/build.yml
     with:
       build_type: Debug
 
-  upload-preview:
+  publish-preview:
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: false
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-      - name: Update Tag
+      # The credentials stay in the checkout for the push of the tag.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Update the tag
         run: |
           git config user.name "GitHub Actions Bot"
           git config user.email "<>"
-          git tag -f latest-preview ${{ github.sha }}
+          git tag -f latest-preview "$GITHUB_SHA"
           git push -f origin latest-preview
-      - name: Download Artifacts
-        uses: actions/download-artifact@v7
-      - name: Rename APK Files
+
+      - name: Download the artifacts
+        uses: actions/download-artifact@v8
+
+      - name: Rename the APKs
         run: |
           for filepath in {minibrowser,mediaplayer,webdriver}-Debug/debug/*-debug.apk; do
             filename=${filepath##*/}
             mv -v "$filepath" "${filename%-debug.apk}-latest.apk"
           done
-      - name: Delete Artifacts
-        uses: geekyeggo/delete-artifact@v6
+
+      - name: Delete the artifacts
+        uses: geekyeggo/delete-artifact@176a747ab7e287e3ff4787bf8a148716375ca118 # v6.0.0
         with:
-          name: |
-            minibrowser-Debug
-            mediaplayer-Debug
-            webdriver-Debug
-      - name: Upload Latest Preview Files
-        uses: softprops/action-gh-release@v3
+          name: "*-Debug"
+
+      - name: Publish the preview
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
-          name: "Latest Preview"
+          name: Latest Preview
           tag_name: latest-preview
           prerelease: true
-          files: |
-            minibrowser-*latest.apk
-            mediaplayer-*latest.apk
-            webdriver-*latest.apk
+          files: "*-latest.apk"

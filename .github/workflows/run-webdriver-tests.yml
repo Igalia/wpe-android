@@ -1,69 +1,70 @@
 name: Run WebDriver Tests
 
 on:
-  workflow_dispatch:
   workflow_run:
     workflows: [Build Latest Preview]
-    types:
-      - completed
+    types: [completed]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   test:
-    runs-on: self-hosted
-    strategy:
-      matrix:
-        api-level: [35]
-        arch: [x86_64]
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: [self-hosted, wpe-android]
+    timeout-minutes: 90
     steps:
-      - name: checkout
-        uses: actions/checkout@v6
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Java™ Setup
-        uses: actions/setup-java@v5
+      - name: Set up Java
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           log-accepted-android-sdk-licenses: false
+          packages: platform-tools
 
-      - name: Download latest WebDriver Preview
+      - name: Download the latest preview
         run: wget https://github.com/Igalia/wpe-android/releases/download/latest-preview/webdriver-latest.apk -O webdriver-latest.apk
 
-      - name: Run Selenium and W3C tests
+      - name: Run the Selenium and W3C tests
         continue-on-error: true
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: ${{ matrix.api-level }}
-          arch: ${{ matrix.arch }}
+          api-level: 35
+          arch: x86_64
           emulator-build: 14788078
-          cmake: 3.31.1
+          # The instrumentation tests use another system image on the same self-hosted runner.
           force-avd-creation: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
+          # Each line runs in a shell of its own.
           script: |
             adb uninstall org.wpewebkit.tools.webdriver || true
             adb install --abi x86_64 webdriver-latest.apk
             adb shell am start -W -n org.wpewebkit.tools.webdriver/.WebDriverActivity
             sleep 5
             adb shell am force-stop org.wpewebkit.tools.webdriver
-            adb logcat -c; adb logcat -v threadtime > logcat.txt 2>&1 < /dev/null &
+            adb logcat -c || true
+            adb logcat -v threadtime > logcat.txt 2>&1 < /dev/null &
             python3 -m venv .venv
             .venv/bin/pip install -r webdrivertests/requirements.txt
             .venv/bin/python tools/scripts/run-webdriver-tests --json-output=results.json
 
-      - name: Test results
+      - name: Print the test results
         run: tools/scripts/print-webdriver-json-results ./results.json
 
-      - name: Save Test Results
+      - name: Upload the test results
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: webdriver-test-results
           path: |
