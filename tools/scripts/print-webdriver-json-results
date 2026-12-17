@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import json
+import sys
 
 
 def print_test_results(results_file):
@@ -67,6 +68,9 @@ def print_test_results(results_file):
     print()
     print("\n".join(f'{test}' for test in processed_results["xpasses"]))
     print()
+
+    if not results.get("completed"):
+        sys.exit("The run stopped early, so tests are missing from these results.")
 
 def parse_args():
     import argparse
