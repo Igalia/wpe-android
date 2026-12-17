@@ -57,8 +57,9 @@ jobs:
             adb logcat -v threadtime > logcat.txt 2>&1 < /dev/null &
             python3 -m venv .venv
             .venv/bin/pip install -r webdrivertests/requirements.txt
-            .venv/bin/python tools/scripts/run-webdriver-tests --json-output=results.json
+            .github/scripts/watch-emulator.sh .venv/bin/python tools/scripts/run-webdriver-tests --json-output=results.json
 
+      # Unexpected results only show in the log, but a run that stopped early fails.
       - name: Print the test results
         run: tools/scripts/print-webdriver-json-results ./results.json
 

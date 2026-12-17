@@ -50,7 +50,7 @@ jobs:
           script: |
             adb logcat -c || true
             adb logcat -v threadtime > logcat.txt 2>&1 < /dev/null &
-            ./gradlew wpeview:connectedDebugAndroidTest --stacktrace
+            .github/scripts/watch-emulator.sh ./gradlew wpeview:connectedDebugAndroidTest --stacktrace
 
       - name: Summarize the test results
         if: always()
