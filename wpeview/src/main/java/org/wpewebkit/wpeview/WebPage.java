@@ -262,6 +262,10 @@ public final class WebPage {
                                    this::onAutofillModeChanged);
         webKitWebView.setListener(new PageListener());
         webKitWebView.getInputMethodContext().setListener(new InputMethodListener());
+        webKitWebView.getInputMethodContext().setSurroundingListener((text, cursor, anchor) -> {
+            if (!destroyed && view != null)
+                view.onImeSurroundingChanged(text, cursor, anchor);
+        });
         // WebKit gives every new view a toplevel of its own, with the scale of the screen, which the page keeps. The
         // page starts out of any window, and joins the toplevel of the WebView that shows it.
         WPEView wpeView = webKitWebView.getWPEView();

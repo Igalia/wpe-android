@@ -31,6 +31,11 @@ using WPEInputMethodContextAndroidFocusCallback = void (*)(gpointer userData);
 using WPEInputMethodContextAndroidResetCallback = void (*)(gpointer userData);
 using WPEInputMethodContextAndroidContentTypeCallback = void (*)(gpointer userData);
 
+// The text is UTF-8 and not nul-terminated; the indices are byte offsets into it. The text is null for password
+// and PIN fields, which don't give it out.
+using WPEInputMethodContextAndroidSurroundingCallback
+    = void (*)(const char* text, unsigned length, unsigned cursorIndex, unsigned selectionIndex, gpointer userData);
+
 WPEInputMethodContext* wpe_input_method_context_android_new(WPEView* view);
 
 WPEInputMethodContextAndroid* wpe_input_method_context_android_from_view(WPEView* view);
@@ -46,11 +51,16 @@ void wpe_input_method_context_android_set_reset_callback(
 // Called when the input purpose or the input hints change.
 void wpe_input_method_context_android_set_content_type_callback(
     WPEInputMethodContextAndroid* context, WPEInputMethodContextAndroidContentTypeCallback callback, gpointer userData);
+void wpe_input_method_context_android_set_surrounding_callback(
+    WPEInputMethodContextAndroid* context, WPEInputMethodContextAndroidSurroundingCallback callback, gpointer userData);
 
 void wpe_input_method_context_android_commit_text(WPEInputMethodContextAndroid* context, const char* text);
 
 void wpe_input_method_context_android_delete_surrounding(
     WPEInputMethodContextAndroid* context, int offset, unsigned int count);
+
+// Both offsets count from the start of the selection, in UTF-16 code units, like the offset of delete-surrounding.
+void wpe_input_method_context_android_set_selection(WPEInputMethodContextAndroid* context, int start, int end);
 
 // cursorOffset is in UTF-16 code units from the start of text, as WebKit counts it.
 void wpe_input_method_context_android_set_preedit(

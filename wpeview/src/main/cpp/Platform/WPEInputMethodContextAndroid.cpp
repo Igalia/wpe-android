@@ -20,6 +20,8 @@
 
 #include "Logging.h"
 
+#include <cstring>
+
 struct _WPEInputMethodContextAndroid {
     WPEInputMethodContext parent;
     WPEInputMethodContextAndroidFocusCallback focusInCallback;
@@ -32,6 +34,8 @@ struct _WPEInputMethodContextAndroid {
     // Non-null while a preedit is shown, even when it is empty.
     gchar* preeditText;
     guint preeditCursorOffset;
+    WPEInputMethodContextAndroidSurroundingCallback surroundingCallback;
+    gpointer surroundingCallbackUserData;
 };
 
 G_DEFINE_FINAL_TYPE(WPEInputMethodContextAndroid, wpe_input_method_context_android, WPE_TYPE_INPUT_METHOD_CONTEXT)
@@ -100,6 +104,46 @@ static void wpeInputMethodContextAndroidFocusOut(WPEInputMethodContext* context)
         self->focusOutCallback(self->focusCallbackUserData);
 }
 
+static bool isSecretInputPurpose(WPEInputPurpose purpose)
+{
+    return purpose == WPE_INPUT_PURPOSE_PASSWORD || purpose == WPE_INPUT_PURPOSE_PIN;
+}
+
+static void wpeInputMethodContextAndroidSetSurrounding(
+    WPEInputMethodContext* context, const gchar* text, guint length, guint cursorIndex, guint selectionIndex)
+{
+    auto* self = WPE_INPUT_METHOD_CONTEXT_ANDROID(context);
+    if (!self->surroundingCallback)
+        return;
+
+    // The keyboard is a separate app: don't hand it the contents of password or PIN fields. A null text tells
+    // them apart from an empty field.
+    if (isSecretInputPurpose(wpe_input_method_context_get_input_purpose(context))) {
+        self->surroundingCallback(nullptr, 0, 0, 0, self->surroundingCallbackUserData);
+        return;
+    }
+
+    if (!text) {
+        text = "";
+        length = 0;
+    } else if (length == static_cast<guint>(-1)) // wpe_input_method_context_set_surrounding() allows it.
+        length = strlen(text);
+    self->surroundingCallback(text, length, cursorIndex, selectionIndex, self->surroundingCallbackUserData);
+}
+
+static void wpeInputMethodContextAndroidInputPurposeChanged(GObject* object, GParamSpec*, gpointer)
+{
+    // WebKit doesn't send the surrounding text again when only the purpose changes, as when a "show password"
+    // button turns a password field into a text field and back, so take back the text the keyboard was given as
+    // soon as the field becomes secret. The other way round, the text is reported on the next change: focus can
+    // move from a password field to another field without a focus-out, so the text WebKit sent last may be a
+    // password, and it is not kept.
+    auto* self = WPE_INPUT_METHOD_CONTEXT_ANDROID(object);
+    if (self->surroundingCallback
+        && isSecretInputPurpose(wpe_input_method_context_get_input_purpose(WPE_INPUT_METHOD_CONTEXT(self))))
+        self->surroundingCallback(nullptr, 0, 0, 0, self->surroundingCallbackUserData);
+}
+
 static void wpeInputMethodContextAndroidReset(WPEInputMethodContext* context)
 {
     // WebKit has already confirmed or dropped the composition on its side (InputMethodFilter::cancelComposition),
@@ -128,6 +172,7 @@ static void wpe_input_method_context_android_class_init(WPEInputMethodContextAnd
     imContextClass->get_preedit_string = wpeInputMethodContextAndroidGetPreeditString;
     imContextClass->focus_in = wpeInputMethodContextAndroidFocusIn;
     imContextClass->focus_out = wpeInputMethodContextAndroidFocusOut;
+    imContextClass->set_surrounding = wpeInputMethodContextAndroidSetSurrounding;
     imContextClass->reset = wpeInputMethodContextAndroidReset;
 }
 
@@ -137,6 +182,8 @@ static void wpe_input_method_context_android_init(WPEInputMethodContextAndroid* 
         context, "notify::input-purpose", G_CALLBACK(wpeInputMethodContextAndroidContentTypeChanged), nullptr);
     g_signal_connect(
         context, "notify::input-hints", G_CALLBACK(wpeInputMethodContextAndroidContentTypeChanged), nullptr);
+    g_signal_connect(
+        context, "notify::input-purpose", G_CALLBACK(wpeInputMethodContextAndroidInputPurposeChanged), nullptr);
 }
 
 WPEInputMethodContext* wpe_input_method_context_android_new(WPEView* view)
@@ -181,6 +228,14 @@ void wpe_input_method_context_android_set_content_type_callback(
     g_return_if_fail(WPE_IS_INPUT_METHOD_CONTEXT_ANDROID(context));
     context->contentTypeCallback = callback;
     context->contentTypeCallbackUserData = userData;
+}
+
+void wpe_input_method_context_android_set_surrounding_callback(
+    WPEInputMethodContextAndroid* context, WPEInputMethodContextAndroidSurroundingCallback callback, gpointer userData)
+{
+    g_return_if_fail(WPE_IS_INPUT_METHOD_CONTEXT_ANDROID(context));
+    context->surroundingCallback = callback;
+    context->surroundingCallbackUserData = userData;
 }
 
 void wpe_input_method_context_android_commit_text(WPEInputMethodContextAndroid* context, const char* text)
@@ -237,4 +292,10 @@ void wpe_input_method_context_android_delete_surrounding(
 {
     g_return_if_fail(WPE_IS_INPUT_METHOD_CONTEXT_ANDROID(context));
     g_signal_emit_by_name(context, "delete-surrounding", offset, count);
+}
+
+void wpe_input_method_context_android_set_selection(WPEInputMethodContextAndroid* context, int start, int end)
+{
+    g_return_if_fail(WPE_IS_INPUT_METHOD_CONTEXT_ANDROID(context));
+    g_signal_emit_by_name(context, "set-selection", start, end);
 }
