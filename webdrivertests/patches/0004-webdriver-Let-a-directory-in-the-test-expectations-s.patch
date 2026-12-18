@@ -1,4 +1,4 @@
-From efa91f2a872bae7ce2745fb08aac6c9310513a3b Mon Sep 17 00:00:00 2001
+From abb5f94e3b82df1a78a00c0ea2ce3201cd5f3e49 Mon Sep 17 00:00:00 2001
 From: "Alejandro G. Castro" <alex@igalia.com>
 Date: Sun, 18 Oct 2026 20:10:35 +0200
 Subject: [PATCH 4/5] webdriver: Let a directory in the test expectations skip
@@ -53,7 +53,7 @@ index 823e1095..16ccaabc 100644
          if self._driver.selenium_name() is None:
              return
 diff --git a/Tools/Scripts/webkitpy/webdriver_tests/webdriver_test_runner_w3c.py b/Tools/Scripts/webkitpy/webdriver_tests/webdriver_test_runner_w3c.py
-index 3c7c2d4a..9e69407c 100644
+index 6961c349..df9f50ca 100644
 --- a/Tools/Scripts/webkitpy/webdriver_tests/webdriver_test_runner_w3c.py
 +++ b/Tools/Scripts/webkitpy/webdriver_tests/webdriver_test_runner_w3c.py
 @@ -61,7 +61,7 @@ class WebDriverTestRunnerW3C(object):

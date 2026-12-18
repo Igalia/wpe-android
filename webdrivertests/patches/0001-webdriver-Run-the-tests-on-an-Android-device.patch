@@ -1,4 +1,4 @@
-From 91850a0e16b8c44aced2917fcc01d6a58b325e8b Mon Sep 17 00:00:00 2001
+From 1baa61ef15cd27c9f1b21d856d07f5a534ba067c Mon Sep 17 00:00:00 2001
 From: "Alejandro G. Castro" <alex@igalia.com>
 Date: Sun, 18 Oct 2026 20:05:39 +0200
 Subject: [PATCH 1/5] webdriver: Run the tests on an Android device
@@ -172,7 +172,7 @@ index 5f1dbebafc9a..d0b7c64d34d0 100644
 -    return _drivers[port.port_name](port)
 +    return _drivers[port_name](port_name, filesystem, binary_path)
 diff --git a/Tools/Scripts/webkitpy/webdriver_tests/webdriver_driver_wpe.py b/Tools/Scripts/webkitpy/webdriver_tests/webdriver_driver_wpe.py
-index b42ca8f395e1..f217ea0c7383 100644
+index 431b8e387bf6..f217ea0c7383 100644
 --- a/Tools/Scripts/webkitpy/webdriver_tests/webdriver_driver_wpe.py
 +++ b/Tools/Scripts/webkitpy/webdriver_tests/webdriver_driver_wpe.py
 @@ -20,36 +20,43 @@
@@ -206,7 +206,7 @@ index b42ca8f395e1..f217ea0c7383 100644
 -        return self._port._build_path('bin', 'MiniBrowser')
 -
 -    def browser_args(self):
--        args = ['--automation']
+-        args = ['--automation', '--features=+JavaScriptCanOpenWindowsAutomatically']
 -        if self._port._display_server == 'headless':
 -            args.append('--headless')
 -        return args
