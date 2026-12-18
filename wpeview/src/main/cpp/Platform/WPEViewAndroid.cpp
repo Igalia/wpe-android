@@ -22,7 +22,6 @@
 #include "WPEGestureControllerAndroid.h"
 
 #include <algorithm>
-#include <android/native_window.h>
 #include <cmath>
 #include <cstring>
 #include <unistd.h>
@@ -44,9 +43,6 @@ struct _WPEViewAndroid {
     // The toplevel whose root the layer is under: the one the view is in, or the one it left while its layer still
     // shows there. Null while the layer is out of the window.
     WPEToplevelAndroid* layerToplevel;
-    WPEScreen* screen;
-    gulong screenRefreshRateChangedID;
-    bool frameRateDirty;
     // While the first page of the view loads, see wpe_view_android_set_awaits_first_page().
     bool awaitsFirstPage;
 };
@@ -211,10 +207,6 @@ static void wpeViewAndroidDispose(GObject* object)
     g_clear_object(&view->frontBuffer);
     view->layerToplevel = nullptr;
     g_clear_object(&view->toplevel);
-    if (view->screen) {
-        g_clear_signal_handler(&view->screenRefreshRateChangedID, view->screen);
-        g_clear_object(&view->screen);
-    }
     G_OBJECT_CLASS(wpe_view_android_parent_class)->dispose(object);
 }
 
@@ -262,45 +254,6 @@ static void wpeViewAndroidNotify(GObject* object, GParamSpec* paramSpec)
 
     if (!std::strcmp(paramSpec->name, "toplevel"))
         wpeViewAndroidToplevelChanged(WPE_VIEW_ANDROID(object));
-}
-
-static void wpeViewAndroidRefreshRateChanged(WPEViewAndroid* view)
-{
-    view->frameRateDirty = true;
-}
-
-static void wpeViewAndroidEnsureScreenObserver(WPEViewAndroid* view, WPEScreen* screen)
-{
-    if (view->screen == screen)
-        return;
-
-    // A screen lasts as long as its display, which can go while the view still observes its screen.
-    if (view->screen) {
-        g_clear_signal_handler(&view->screenRefreshRateChangedID, view->screen);
-        g_clear_object(&view->screen);
-    }
-
-    view->screen = screen ? WPE_SCREEN(g_object_ref(screen)) : nullptr;
-    view->frameRateDirty = true;
-
-    if (screen) {
-        view->screenRefreshRateChangedID = g_signal_connect_swapped(
-            screen, "notify::refresh-rate", G_CALLBACK(wpeViewAndroidRefreshRateChanged), view);
-    }
-}
-
-static void wpeViewAndroidUpdateFrameRate(WPEViewAndroid* view, ASurfaceTransaction* transaction, WPEScreen* screen)
-{
-    if (!screen || !view->frameRateDirty)
-        return;
-
-    float refreshRateHz = wpe_screen_get_refresh_rate(screen) / 1000.0F;
-    if (refreshRateHz <= 0.0F)
-        return;
-
-    ASurfaceTransaction_setFrameRate(
-        transaction, view->surfaceControl, refreshRateHz, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
-    view->frameRateDirty = false;
 }
 
 // A frame of a view that has no layer yet, in a toplevel with no window, goes nowhere, and neither does one drawn
@@ -359,7 +312,6 @@ static gboolean wpeViewAndroidRenderBuffer(
             Logging::logError("WPEViewAndroid: cannot create the layer of the view");
         else
             viewAndroid->layerToplevel = toplevel;
-        viewAndroid->frameRateDirty = true;
     }
     if (!viewAndroid->surfaceControl) {
         wpeViewAndroidDropFrame(view, buffer);
@@ -371,14 +323,14 @@ static gboolean wpeViewAndroidRenderBuffer(
     WPEBuffer* previousFrontBuffer
         = viewAndroid->frontBuffer ? WPE_BUFFER(g_object_ref(viewAndroid->frontBuffer)) : nullptr;
     g_set_object(&viewAndroid->frontBuffer, buffer);
-    WPEScreen* screen = wpe_view_get_screen(view);
-    wpeViewAndroidEnsureScreenObserver(viewAndroid, screen);
 
+    // The layer asks for no frame rate, so that Android picks the rate of the display from how often the layer gets
+    // new buffers and from touches: high while the page scrolls or animates, low while it is still. A rate asked for
+    // by the layer would hold the display at that rate, also during a fling.
     ASurfaceTransaction* transaction = ASurfaceTransaction_create();
     if (newLayer)
         ASurfaceTransaction_setZOrder(transaction, viewAndroid->surfaceControl, s_layerZOrder);
     ASurfaceTransaction_setBuffer(transaction, viewAndroid->surfaceControl, hardwareBuffer, fenceFD);
-    wpeViewAndroidUpdateFrameRate(viewAndroid, transaction, screen);
 
     ASurfaceTransaction_setOnCommit(
         transaction, new BufferRenderedCallbackData {view, buffer}, wpeViewAndroidOnTransactionCommitted);
