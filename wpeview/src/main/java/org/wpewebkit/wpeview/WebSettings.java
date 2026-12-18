@@ -296,4 +296,13 @@ public class WebSettings {
         followingFontScale.remove(this);
         applyTextZoom(textZoom);
     }
+
+    // WebKit's mock cameras and microphones in place of the device's, for WPEView's own tests: not private, as
+    // pages of an app should capture from the device. WPEView then grants their requests without Android's permissions.
+    void setMockCaptureDevicesEnabled(boolean enabled) {
+        if (settings != null)
+            settings.setMockCaptureDevicesEnabled(enabled);
+    }
+
+    boolean getMockCaptureDevicesEnabled() { return settings != null && settings.getMockCaptureDevicesEnabled(); }
 }

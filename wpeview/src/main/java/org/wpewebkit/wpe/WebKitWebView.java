@@ -61,11 +61,18 @@ public final class WebKitWebView {
     // What a permission request asks for, as a set of these flags, which the native side maps WebKit's requests to.
     public static final int PERMISSION_LOCATION = 1;
     public static final int PERMISSION_NOTIFICATIONS = 1 << 1;
+    public static final int PERMISSION_VIDEO_CAPTURE = 1 << 2;
+    public static final int PERMISSION_AUDIO_CAPTURE = 1 << 3;
 
     // Mirrors WebKitPermissionState.
     public static final int PERMISSION_STATE_GRANTED = 0;
     public static final int PERMISSION_STATE_DENIED = 1;
     public static final int PERMISSION_STATE_PROMPT = 2;
+
+    // Mirrors WebKitMediaCaptureState.
+    public static final int CAPTURE_STATE_NONE = 0;
+    public static final int CAPTURE_STATE_ACTIVE = 1;
+    public static final int CAPTURE_STATE_MUTED = 2;
 
     // Mirrors WebKitWebProcessTerminationReason.
     public static final int WEB_PROCESS_CRASHED = 0;
@@ -299,6 +306,22 @@ public final class WebKitWebView {
     public boolean isMuted() { return mNativePtr != 0 && nativeIsMuted(mNativePtr); }
 
     /**
+     * Sets the camera capture of the page to a {@code CAPTURE_STATE_*} value: muted stops it and frees the camera,
+     * active starts it again, and none ends it and forgets what the page was granted. Does nothing while the page does
+     * not capture from the camera.
+     */
+    public void setCameraCaptureState(int state) {
+        if (mNativePtr != 0)
+            nativeSetCameraCaptureState(mNativePtr, state);
+    }
+
+    /** As {@link #setCameraCaptureState}, for the microphone. */
+    public void setMicrophoneCaptureState(int state) {
+        if (mNativePtr != 0)
+            nativeSetMicrophoneCaptureState(mNativePtr, state);
+    }
+
+    /**
      * Highlights the matches of {@code text} in the page, counting up to {@code maxMatchCount} of them, and selects the
      * first one from the start of the selection of the page, or of the page, but not the selected text itself, or with
      * {@link #FIND_OPTIONS_BACKWARDS} the last one before. {@link Listener#onFindResult} tells the result.
@@ -448,6 +471,9 @@ public final class WebKitWebView {
         void onHttpAuthRequestCancelled(long requestId);
 
         void onPlayingAudioChanged(boolean isPlayingAudio);
+
+        /** What the page captures from the camera and the microphone changed, as {@code CAPTURE_STATE_*} values. */
+        void onCaptureStateChanged(int camera, int microphone);
 
         /**
          * The web process of the page stopped answering in time, or answers again. WebKit makes it responsive again
@@ -760,6 +786,13 @@ public final class WebKitWebView {
     }
 
     @Keep
+    private void onCaptureStateChanged(int camera, int microphone) {
+        Listener currentListener = listener;
+        if (currentListener != null)
+            MainLooperDispatcher.post(() -> currentListener.onCaptureStateChanged(camera, microphone));
+    }
+
+    @Keep
     private void onPermissionRequest(long requestId, int resources, String origin) {
         Listener currentListener = listener;
         if (currentListener != null)
@@ -975,6 +1008,8 @@ public final class WebKitWebView {
     private native void nativeAuthenticationCancel(long nativePtr, long requestId);
     private native void nativeSetIsMuted(long nativePtr, boolean muted);
     private native boolean nativeIsMuted(long nativePtr);
+    private native void nativeSetCameraCaptureState(long nativePtr, int state);
+    private native void nativeSetMicrophoneCaptureState(long nativePtr, int state);
     private native void nativeFindSearch(long nativePtr, @NonNull String text, int options, int maxMatchCount);
     private native void nativeFindFinish(long nativePtr);
     private native void nativePermissionRequestAnswer(long nativePtr, long requestId, boolean allow);

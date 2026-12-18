@@ -33,6 +33,11 @@ import androidx.annotation.NonNull;
  * requests from them. WebKit keeps the answer for the rest of the document that asked, so a refused page asks again
  * only once it loads again.
  *
+ * <p>A call to {@code navigator.mediaDevices.getUserMedia()} asks for its camera and its microphone in one request,
+ * which lists both, and which WebKit grants or denies as a whole. WebKit asks only when the device has what the call
+ * wants: a page that wants a camera on a device without one fails before any request. Screen capture, with
+ * {@code getDisplayMedia()}, is not offered to pages, as Android has none for WebKit.
+ *
  * <p>The request is for the origin of the page the user sees, its main document. A frame of another site can only ask
  * when the page lets it, with an {@code allow} attribute such as {@code allow="geolocation"}. A page whose address is
  * not http or https, such as about:blank or a data: address, is refused without asking the app.
@@ -67,6 +72,18 @@ public abstract class WPEPermissionRequest {
      */
     public static final String RESOURCE_NOTIFICATIONS = "org.wpewebkit.resource.NOTIFICATIONS";
 
+    /**
+     * A camera, for {@code navigator.mediaDevices.getUserMedia()}. The app grants it only once it holds Android's
+     * {@code CAMERA} permission, as {@link #getAndroidPermissions()} says: WPEView refuses the grant otherwise.
+     */
+    public static final String RESOURCE_VIDEO_CAPTURE = "org.wpewebkit.resource.VIDEO_CAPTURE";
+
+    /**
+     * A microphone, for {@code navigator.mediaDevices.getUserMedia()}. The app grants it only once it holds Android's
+     * {@code RECORD_AUDIO} permission, as {@link #getAndroidPermissions()} says: WPEView refuses the grant otherwise.
+     */
+    public static final String RESOURCE_AUDIO_CAPTURE = "org.wpewebkit.resource.AUDIO_CAPTURE";
+
     // Only WPEView makes requests.
     WPEPermissionRequest() {}
 
@@ -76,7 +93,19 @@ public abstract class WPEPermissionRequest {
     /** What the page asks for, as {@code RESOURCE_*} constants, all of which the request grants or denies together. */
     public abstract @NonNull String[] getResources();
 
-    /** Grants everything the request asks for. */
+    /**
+     * The Android permissions that the app must hold to grant the request, such as {@code android.permission.CAMERA}
+     * for {@link #RESOURCE_VIDEO_CAPTURE}, so that it can ask for them first. WPEView refuses a grant while the app
+     * lacks one of them, as the camera or the microphone would not open, and the page then gets NotAllowedError. The
+     * location needs none here: the location source of the {@link WebContext} tells the page itself when it cannot
+     * give a position. Nor do notifications, which the app shows itself.
+     */
+    public abstract @NonNull String[] getAndroidPermissions();
+
+    /**
+     * Grants everything the request asks for. While the app lacks one of {@link #getAndroidPermissions()}, WPEView
+     * refuses instead, and WebKit keeps that refusal for the rest of the document.
+     */
     public abstract void grant();
 
     /**

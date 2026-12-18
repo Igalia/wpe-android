@@ -372,6 +372,7 @@ public:
         , m_onAuthenticationCancelled(getMethod<void(jlong)>("onAuthenticationCancelled"))
         , m_onIsPlayingAudioChanged(getMethod<void(jboolean)>("onIsPlayingAudioChanged"))
         , m_onIsWebProcessResponsiveChanged(getMethod<void(jboolean)>("onIsWebProcessResponsiveChanged"))
+        , m_onCaptureStateChanged(getMethod<void(jint, jint)>("onCaptureStateChanged"))
         , m_onFindResult(getMethod<void(jint)>("onFindResult"))
         , m_onPermissionRequest(getMethod<void(jlong, jint, jstring)>("onPermissionRequest"))
         , m_onPermissionRequestCancelled(getMethod<void(jlong)>("onPermissionRequestCancelled"))
@@ -424,6 +425,8 @@ public:
             JNI::NativeMethod<void(jlong, jlong)>("nativeAuthenticationCancel", nativeAuthenticationCancel),
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetIsMuted", nativeSetIsMuted),
             JNI::NativeMethod<jboolean(jlong)>("nativeIsMuted", nativeIsMuted),
+            JNI::NativeMethod<void(jlong, jint)>("nativeSetCameraCaptureState", nativeSetCameraCaptureState),
+            JNI::NativeMethod<void(jlong, jint)>("nativeSetMicrophoneCaptureState", nativeSetMicrophoneCaptureState),
             JNI::NativeMethod<void(jlong, jstring, jint, jint)>("nativeFindSearch", nativeFindSearch),
             JNI::NativeMethod<void(jlong)>("nativeFindFinish", nativeFindFinish),
             JNI::NativeMethod<void(jlong, jlong, jboolean)>(
@@ -460,6 +463,7 @@ public:
     const JNI::Method<void(jlong)> m_onAuthenticationCancelled;
     const JNI::Method<void(jboolean)> m_onIsPlayingAudioChanged;
     const JNI::Method<void(jboolean)> m_onIsWebProcessResponsiveChanged;
+    const JNI::Method<void(jint, jint)> m_onCaptureStateChanged;
     const JNI::Method<void(jint)> m_onFindResult;
     const JNI::Method<void(jlong, jint, jstring)> m_onPermissionRequest;
     const JNI::Method<void(jlong)> m_onPermissionRequestCancelled;
@@ -512,6 +516,7 @@ private:
     static void onIsPlayingAudioChanged(GObject* obj, GParamSpec*, WebKitWebViewBridge* bridge);
     static void onIsWebProcessResponsiveChanged(GObject* obj, GParamSpec*, WebKitWebViewBridge* bridge);
     static void reportIsWebProcessResponsive(WebKitWebViewBridge* bridge, bool isResponsive);
+    static void onCaptureStateChanged(GObject* obj, GParamSpec*, WebKitWebViewBridge* bridge);
     static void onFoundText(WebKitFindController*, guint matchCount, WebKitWebViewBridge* bridge);
     static void onFailedToFindText(WebKitFindController*, WebKitWebViewBridge* bridge);
     static void reportFindResult(WebKitWebViewBridge* bridge, jint matchCount);
@@ -585,6 +590,8 @@ private:
     static void nativeAuthenticationCancel(JNIEnv*, jobject, jlong nativePtr, jlong requestId);
     static void nativeSetIsMuted(JNIEnv*, jobject, jlong nativePtr, jboolean muted);
     static jboolean nativeIsMuted(JNIEnv*, jobject, jlong nativePtr);
+    static void nativeSetCameraCaptureState(JNIEnv*, jobject, jlong nativePtr, jint state);
+    static void nativeSetMicrophoneCaptureState(JNIEnv*, jobject, jlong nativePtr, jint state);
     static void nativeFindSearch(JNIEnv*, jobject, jlong nativePtr, jstring text, jint options, jint maxMatchCount);
     static void nativeFindFinish(JNIEnv*, jobject, jlong nativePtr);
     static void nativePermissionRequestAnswer(JNIEnv*, jobject, jlong nativePtr, jlong requestId, jboolean allow);
@@ -606,14 +613,30 @@ static const JNIWebKitWebViewCache& getJNIWebKitWebViewCache()
 // The PERMISSION_* flags of WebKitWebView.java, for the kinds of permission that WPEView passes to the app.
 static constexpr jint permissionLocation = 1;
 static constexpr jint permissionNotifications = 1 << 1;
+static constexpr jint permissionVideoCapture = 1 << 2;
+static constexpr jint permissionAudioCapture = 1 << 3;
 
-// What a permission request asks for, or 0 for the kinds that WPEView does not pass to the app yet.
+// What a permission request asks for, or 0 for the kinds that WPEView does not pass to the app yet, which WebKit then
+// denies. A request of getDisplayMedia() is one of those: Android has no screen capture for WebKit, whose grant would
+// go to a desktop portal that Android does not have. WebKit asks for the camera and the microphone of a getUserMedia()
+// call in one request.
 static jint permissionResources(WebKitPermissionRequest* request)
 {
     if (WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(request))
         return permissionLocation;
     if (WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request))
         return permissionNotifications;
+    if (WEBKIT_IS_USER_MEDIA_PERMISSION_REQUEST(request)) {
+        auto* userMedia = WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request);
+        if (webkit_user_media_permission_is_for_display_device(userMedia))
+            return 0;
+        jint resources = 0;
+        if (webkit_user_media_permission_is_for_video_device(userMedia))
+            resources |= permissionVideoCapture;
+        if (webkit_user_media_permission_is_for_audio_device(userMedia))
+            resources |= permissionAudioCapture;
+        return resources;
+    }
     return 0;
 }
 
@@ -625,6 +648,10 @@ static jint permissionResourceForQuery(const char* name)
         return permissionLocation;
     if (!g_strcmp0(name, "notifications"))
         return permissionNotifications;
+    if (!g_strcmp0(name, "camera"))
+        return permissionVideoCapture;
+    if (!g_strcmp0(name, "microphone"))
+        return permissionAudioCapture;
     return 0;
 }
 
@@ -1139,6 +1166,18 @@ void JNIWebKitWebViewCache::nativeAutofillLoginForm(
     for (const auto& content : contents)
         fieldValues.push_back(content ? content->c_str() : nullptr);
     webkit_web_view_autofill_login_form(bridge->m_webView, form, fieldValues.data(), fieldValues.size());
+}
+
+// What the page captures from the camera and the microphone, as WebKitMediaCaptureState values, which the
+// CAPTURE_STATE_* constants of WebKitWebView.java mirror. WebKit reports a capture that started at once, and one that
+// ended only once it ran for 3 s, so that a short one still shows. A web process that ends takes its captures along.
+void JNIWebKitWebViewCache::onCaptureStateChanged(GObject* obj, GParamSpec*, WebKitWebViewBridge* bridge)
+{
+    auto* webView = WEBKIT_WEB_VIEW(obj);
+    if (!getJNIWebKitWebViewCache().m_onCaptureStateChanged.invoke(bridge->m_javaRef.get(),
+            static_cast<jint>(webkit_web_view_get_camera_capture_state(webView)),
+            static_cast<jint>(webkit_web_view_get_microphone_capture_state(webView))))
+        Logging::logError("cannot deliver WebKitWebView onCaptureStateChanged callback");
 }
 
 // WebKit answers each search once, in the order they were asked for, as a page without site isolation sends them all to
@@ -2123,6 +2162,8 @@ WebKitWebViewBridge* JNIWebKitWebViewCache::createBridge(JNIEnv* env, jobject jn
         g_signal_connect(webView, "notify::is-playing-audio", G_CALLBACK(onIsPlayingAudioChanged), bridge),
         g_signal_connect(
             webView, "notify::is-web-process-responsive", G_CALLBACK(onIsWebProcessResponsiveChanged), bridge),
+        g_signal_connect(webView, "notify::camera-capture-state", G_CALLBACK(onCaptureStateChanged), bridge),
+        g_signal_connect(webView, "notify::microphone-capture-state", G_CALLBACK(onCaptureStateChanged), bridge),
         g_signal_connect(webView, "permission-request", G_CALLBACK(onPermissionRequest), bridge),
         g_signal_connect(webView, "query-permission-state", G_CALLBACK(onQueryPermissionState), bridge),
         g_signal_connect(webView, "show-notification", G_CALLBACK(onShowNotification), bridge),
@@ -2622,6 +2663,21 @@ jboolean JNIWebKitWebViewCache::nativeIsMuted(JNIEnv*, jobject, jlong nativePtr)
 {
     return webkit_web_view_get_is_muted(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView) ? JNI_TRUE
                                                                                                     : JNI_FALSE;
+}
+
+// MUTED stops the capture and frees the device, while the page keeps its tracks, which tell it they are muted; ACTIVE
+// starts it again. NONE ends the tracks, and forgets what the page was granted, of every kind, so that it asks again.
+// WebKit does nothing while the page captures nothing of the kind.
+void JNIWebKitWebViewCache::nativeSetCameraCaptureState(JNIEnv*, jobject, jlong nativePtr, jint state)
+{
+    webkit_web_view_set_camera_capture_state(
+        JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, static_cast<WebKitMediaCaptureState>(state));
+}
+
+void JNIWebKitWebViewCache::nativeSetMicrophoneCaptureState(JNIEnv*, jobject, jlong nativePtr, jint state)
+{
+    webkit_web_view_set_microphone_capture_state(
+        JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, static_cast<WebKitMediaCaptureState>(state));
 }
 
 // Highlights the matches of the text and selects the first one from the start of the selection of the page, or of the

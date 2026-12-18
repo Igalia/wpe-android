@@ -18,7 +18,9 @@
 
 package org.wpewebkit.wpeview;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.hardware.display.DisplayManager;
@@ -37,6 +39,7 @@ import androidx.annotation.UiThread;
 
 import org.wpewebkit.wpe.LocalNetworkAccess;
 import org.wpewebkit.wpe.ScriptArguments;
+import org.wpewebkit.wpe.WPEActivityObserver;
 import org.wpewebkit.wpe.WPEDisplay;
 import org.wpewebkit.wpe.WPEInputMethodContext;
 import org.wpewebkit.wpe.WPERuntime;
@@ -138,6 +141,25 @@ public final class WebPage {
 
     private static final String LOGTAG = "WPEWebPage";
 
+    /** The page captures nothing from the camera, or from the microphone. */
+    public static final int CAPTURE_STATE_NONE = WebKitWebView.CAPTURE_STATE_NONE;
+    /** The page captures from the camera, or from the microphone. */
+    public static final int CAPTURE_STATE_ACTIVE = WebKitWebView.CAPTURE_STATE_ACTIVE;
+    /**
+     * The capture of the page is paused: the device is free, and the page keeps its tracks, which say they are muted.
+     */
+    public static final int CAPTURE_STATE_MUTED = WebKitWebView.CAPTURE_STATE_MUTED;
+
+    @IntDef({CAPTURE_STATE_NONE, CAPTURE_STATE_ACTIVE, CAPTURE_STATE_MUTED})
+    @Retention(RetentionPolicy.SOURCE)
+    public @interface CaptureState {}
+
+    // The pages that capture from the camera or the microphone, which WPEView pauses while the app is in the
+    // background, where Android would cut their capture without a word to WebKit. Not private: used from the
+    // PageListener inner class (avoids a synthetic accessor).
+    static final ArrayList<WebPage> capturingPages = new ArrayList<>();
+    private static boolean listeningToForeground;
+
     // The size in logical pixels of the page that a WebView showed last on the default display, which a new page takes.
     // A new array each time, so that a WebView made on another thread reads a whole one.
     private static volatile @Nullable int[] lastShownSize;
@@ -204,6 +226,12 @@ public final class WebPage {
     boolean webProcessResponsive = true;
     // Whether the page was muted when it was destroyed.
     private boolean mutedWhenDestroyed;
+    // What the page captures from the camera and the microphone, as WebKit last reported it.
+    int cameraCaptureState = CAPTURE_STATE_NONE;
+    int microphoneCaptureState = CAPTURE_STATE_NONE;
+    // Whether the app paused the camera, or the microphone, of the page.
+    private boolean cameraMuted;
+    private boolean microphoneMuted;
     // The color that the app gave the page, or null for the default of the app's mode, which WebKit paints itself.
     private @Nullable Integer backgroundColor;
     // Whether a WebView made the page with one of its constructors, and has not handed it to the app.
@@ -572,6 +600,86 @@ public final class WebPage {
     public void setAudioMuted(boolean muted) {
         checkThread();
         webKitWebView.setMuted(muted);
+    }
+
+    /**
+     * What the page captures from the camera, as {@link WebView#getCameraCaptureState()} tells it.
+     * {@link WebPageChromeClient#onCaptureStateChanged} tells when it changes. It is none once the page is destroyed.
+     */
+    public @CaptureState int getCameraCaptureState() { return cameraCaptureState; }
+
+    /** What the page captures from the microphone, as {@link #getCameraCaptureState()} for the camera. */
+    public @CaptureState int getMicrophoneCaptureState() { return microphoneCaptureState; }
+
+    /**
+     * Pauses or resumes the capture of the page from the camera, as {@link WebView#setCameraMuted} does. The pause
+     * holds for what the page captures later, until it is lifted.
+     */
+    public void setCameraMuted(boolean muted) {
+        checkThread();
+        if (destroyed)
+            return;
+        cameraMuted = muted;
+        applyCaptureWishes();
+    }
+
+    /** Whether the app paused the camera of the page, with {@link #setCameraMuted}. */
+    public boolean isCameraMuted() { return cameraMuted; }
+
+    /** Pauses or resumes the capture of the page from the microphone, as {@link #setCameraMuted} for the camera. */
+    public void setMicrophoneMuted(boolean muted) {
+        checkThread();
+        if (destroyed)
+            return;
+        microphoneMuted = muted;
+        applyCaptureWishes();
+    }
+
+    /** Whether the app paused the microphone of the page, with {@link #setMicrophoneMuted}. */
+    public boolean isMicrophoneMuted() { return microphoneMuted; }
+
+    /** Ends the capture of the page from the camera and the microphone, as {@link WebView#stopCapture()} does. */
+    public void stopCapture() {
+        checkThread();
+        if (destroyed)
+            return;
+        webKitWebView.setCameraCaptureState(CAPTURE_STATE_NONE);
+        webKitWebView.setMicrophoneCaptureState(CAPTURE_STATE_NONE);
+    }
+
+    // Pauses or resumes the capture of the page as the app and the background want. WebKit resumes every capture of a
+    // page whenever it grants the page something, or mutes or unmutes its sound, and ignores a pause while nothing is
+    // captured, so this runs again whenever the capture changes. A pause sent while a capture that just ended still
+    // reads active stays in WebKit, which does no harm, until the next grant lifts it. Not private: called from the
+    // PageListener inner class (avoids a synthetic accessor).
+    void applyCaptureWishes() {
+        if (destroyed)
+            return;
+        boolean inBackground = !WPEActivityObserver.isInForeground();
+        int camera = wantedCaptureState(cameraCaptureState, cameraMuted || inBackground);
+        if (camera != cameraCaptureState)
+            webKitWebView.setCameraCaptureState(camera);
+        int microphone = wantedCaptureState(microphoneCaptureState, microphoneMuted || inBackground);
+        if (microphone != microphoneCaptureState)
+            webKitWebView.setMicrophoneCaptureState(microphone);
+    }
+
+    private static int wantedCaptureState(int state, boolean paused) {
+        if (state == CAPTURE_STATE_NONE)
+            return CAPTURE_STATE_NONE;
+        return paused ? CAPTURE_STATE_MUTED : CAPTURE_STATE_ACTIVE;
+    }
+
+    // The capturing pages are paused once the app's last activity stops, and resumed once one starts again.
+    // Not private: called from the PageListener inner class (avoids a synthetic accessor).
+    static void listenToForeground() {
+        if (listeningToForeground)
+            return;
+        listeningToForeground = true;
+        WPEActivityObserver.addForegroundListener(inForeground -> {
+            for (WebPage page : new ArrayList<>(capturingPages))
+                page.applyCaptureWishes();
+        });
     }
 
     /** Whether the page is muted. Once it is destroyed, whether it was then. */
@@ -1061,6 +1169,9 @@ public final class WebPage {
         closingNotifications.clear();
         playingAudio = false;
         webProcessResponsive = true;
+        cameraCaptureState = CAPTURE_STATE_NONE;
+        microphoneCaptureState = CAPTURE_STATE_NONE;
+        capturingPages.remove(this);
         inputFieldFocused = false;
         settings.detach();
         webKitSettings.destroy();
@@ -1348,6 +1459,28 @@ public final class WebPage {
         }
 
         @Override
+        public void onCaptureStateChanged(int camera, int microphone) {
+            // A destroyed page captures nothing.
+            if (destroyed)
+                return;
+            boolean changed = camera != cameraCaptureState || microphone != microphoneCaptureState;
+            if (changed) {
+                cameraCaptureState = camera;
+                microphoneCaptureState = microphone;
+                capturingPages.remove(WebPage.this);
+                if (camera != CAPTURE_STATE_NONE || microphone != CAPTURE_STATE_NONE) {
+                    capturingPages.add(WebPage.this);
+                    listenToForeground();
+                }
+            }
+            // Also on a report that changes nothing here: WebKit tells the end of a capture late or not at all in some
+            // cases, so a capture can start again while the page keeps the state it had.
+            applyCaptureWishes();
+            if (changed)
+                chromeClient.onCaptureStateChanged(WebPage.this, camera, microphone);
+        }
+
+        @Override
         public void onPermissionRequest(long requestId, int resources, @NonNull String origin) {
             PermissionRequest request =
                 new PermissionRequest(requestId, resources, Uri.parse(origin), awaitsChromeClient);
@@ -1510,7 +1643,37 @@ public final class WebPage {
             names.add(WPEPermissionRequest.RESOURCE_LOCATION);
         if ((resources & WebKitWebView.PERMISSION_NOTIFICATIONS) != 0)
             names.add(WPEPermissionRequest.RESOURCE_NOTIFICATIONS);
+        if ((resources & WebKitWebView.PERMISSION_VIDEO_CAPTURE) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_VIDEO_CAPTURE);
+        if ((resources & WebKitWebView.PERMISSION_AUDIO_CAPTURE) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_AUDIO_CAPTURE);
         return names.toArray(new String[0]);
+    }
+
+    // The Android permissions without which the PERMISSION_* flags of WebKitWebView cannot be granted.
+    static @NonNull String[] androidPermissions(int resources) {
+        ArrayList<String> names = new ArrayList<>();
+        if ((resources & WebKitWebView.PERMISSION_VIDEO_CAPTURE) != 0)
+            names.add(Manifest.permission.CAMERA);
+        if ((resources & WebKitWebView.PERMISSION_AUDIO_CAPTURE) != 0)
+            names.add(Manifest.permission.RECORD_AUDIO);
+        return names.toArray(new String[0]);
+    }
+
+    // Whether the app lacks an Android permission that the request needs, so that it cannot be granted. Pages that
+    // capture from WebKit's mock devices, in WPEView's tests, need none. Not private: called from the
+    // PermissionRequest inner class (avoids a synthetic accessor).
+    boolean lacksAndroidPermission(int resources) {
+        if (settings.getMockCaptureDevicesEnabled())
+            return false;
+        Context appContext = context.getApplicationContext();
+        for (String permission : androidPermissions(resources)) {
+            if (appContext.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                Log.w(LOGTAG, "A permission request of a page is refused: the app does not hold " + permission);
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1556,6 +1719,11 @@ public final class WebPage {
         }
 
         @Override
+        public @NonNull String[] getAndroidPermissions() {
+            return androidPermissions(resources);
+        }
+
+        @Override
         public void grant() {
             answer(true);
         }
@@ -1584,7 +1752,7 @@ public final class WebPage {
             if (runOnMainThread(() -> answer(allow)) || ended || destroyed)
                 return;
             end();
-            webKitWebView.permissionRequestAnswer(requestId, allow);
+            webKitWebView.permissionRequestAnswer(requestId, allow && !lacksAndroidPermission(resources));
         }
     }
 

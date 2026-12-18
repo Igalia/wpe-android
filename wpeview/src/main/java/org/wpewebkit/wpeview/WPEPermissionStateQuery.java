@@ -34,6 +34,11 @@ import java.lang.annotation.RetentionPolicy;
  * takes the query answers it once, now or later, from any thread, with what a request would get now: granted, denied,
  * or prompt if the app would ask. Only the first answer counts, and none counts once the page loads another document.
  *
+ * <p>WebKit also asks about the camera and the microphone before each call to
+ * {@code navigator.mediaDevices.getUserMedia()} or {@code navigator.mediaDevices.enumerateDevices()}, which wait for
+ * the answers, and when the devices change, so an app that takes a query must answer it. A granted camera or microphone
+ * there lets the page learn which constraint a failed call could not meet; the permission request still comes.
+ *
  * <p>WebKit adjusts the answer for the location: denied reads as prompt until the document has asked for the location,
  * so that a page cannot tell a refused site from a new one, and once it has, prompt reads as what it was answered.
  */
