@@ -84,6 +84,30 @@ class Device:
         return ElementTree.fromstring(xml).iter("node")
 
 
+# The sensors of Android's thermal service that say how hot the device runs (names as on Pixel phones; those that a
+# device does not have are left out), and the battery's, which every device has.
+THERMAL_SENSORS = {"BIG": "cpu_big", "MID": "cpu_mid", "LITTLE": "cpu_little", "G3D": "gpu", "VIRTUAL-SKIN": "skin",
+                   "battery": "battery"}
+
+
+def thermal(device):
+    """The throttling status of the thermal service (0: none) and the temperatures of THERMAL_SENSORS, in °C."""
+    state = {}
+    section = False
+    for line in device.shell("dumpsys", "thermalservice", check=False).splitlines():
+        if line.startswith("Thermal Status:") and "status" not in state:
+            state["status"] = int(line.split(":")[1])
+        elif line.startswith("Current temperatures from HAL"):
+            section = True
+        elif section and not line.startswith(("\t", " ")):
+            section = False
+        elif section:
+            match = re.search(r"mValue=([-\d.]+), mType=-?\d+, mName=([\w-]+)", line)
+            if match and match.group(2) in THERMAL_SENSORS and THERMAL_SENSORS[match.group(2)] not in state:
+                state[THERMAL_SENSORS[match.group(2)]] = round(float(match.group(1)), 1)
+    return state
+
+
 def center(bounds):
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", bounds))
     return str((x1 + x2) // 2), str((y1 + y2) // 2)
