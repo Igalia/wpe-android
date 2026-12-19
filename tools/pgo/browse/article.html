@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Article</title>
+<link rel="stylesheet" href="style.css">
+<script src="browse.js"></script>
+<header><strong>Article</strong> · text in many scripts, a web font, columns, a table</header>
+
+<h1>All human beings are born free and equal</h1>
+<p><em>Article 1 of the Universal Declaration of Human Rights, in a few of the languages it was translated into, as text
+for the fonts, the shaping and the line breaking of many scripts.</em></p>
+
+<section class="sample">
+<h2>Latin, Greek and Cyrillic</h2>
+<div class="columns">
+<p lang="en">All human beings are born free and equal in dignity and rights. They are endowed with reason and conscience
+and should act towards one another in a spirit of brotherhood.</p>
+<p lang="es">Todos los seres humanos nacen libres e iguales en dignidad y derechos y, dotados como están de razón y
+conciencia, deben comportarse fraternalmente los unos con los otros.</p>
+<p lang="el">Όλοι οι άνθρωποι γεννιούνται ελεύθεροι και ίσοι στην αξιοπρέπεια και τα δικαιώματα. Είναι προικισμένοι με
+λογική και συνείδηση, και οφείλουν να συμπεριφέρονται μεταξύ τους με πνεύμα αδελφοσύνης.</p>
+<p lang="ru">Все люди рождаются свободными и равными в своем достоинстве и правах. Они наделены разумом и совестью и
+должны поступать в отношении друг друга в духе братства.</p>
+</div>
+</section>
+
+<section class="sample">
+<h2>Right to left</h2>
+<p lang="ar" dir="rtl">يولد جميع الناس أحرارًا متساوين في الكرامة والحقوق. وقد وهبوا عقلاً وضميرًا وعليهم أن يعامل بعضهم
+بعضًا بروح الإخاء.</p>
+<p lang="he" dir="rtl">כל בני אדם נולדו בני חורין ושווים בערכם ובזכויותיהם. כולם חוננו בתבונה ובמצפון, לפיכך חובה עליהם
+לנהוג איש ברעהו ברוח של אחוה.</p>
+<p>Mixed direction: the word <span lang="ar">الكرامة</span> means dignity, and <span lang="he">זכויות</span> means
+rights (1948).</p>
+</section>
+
+<section class="sample">
+<h2>South and Southeast Asia, East Asia</h2>
+<p lang="hi">सभी मनुष्यों को गौरव और अधिकारों के मामले में जन्मजात स्वतन्त्रता और समानता प्राप्त है। उन्हें बुद्धि और
+अन्तरात्मा की देन प्राप्त है और परस्पर उन्हें भाईचारे के भाव से बर्ताव करना चाहिए।</p>
+<p lang="th">มนุษย์ทั้งหลายเกิดมามีอิสระและเสมอภาคกันในเกียรติศักดิ์และสิทธิ ต่างมีเหตุผลและมโนธรรม
+และควรปฏิบัติต่อกันด้วยเจตนารมณ์แห่งภราดรภาพ</p>
+<p lang="zh">人人生而自由，在尊严和权利上一律平等。他们赋有理性和良心，并应以兄弟关系的精神相对待。</p>
+<p lang="ja">すべての<ruby>人間<rt>にんげん</rt></ruby>は、生まれながらにして自由であり、かつ、尊厳と権利とについて平等である。人間は、理性と良心とを授けられており、互いに同胞の精神をもって行動しなければならない。</p>
+<p lang="ko">모든 인간은 태어날 때부터 자유로우며 그 존엄과 권리에 있어 동등하다. 인간은 천부적으로 이성과 양심을
+부여받았으며 서로 형제애의 정신으로 행동하여야 한다.</p>
+<div lang="ja" style="writing-mode: vertical-rl; height: 12em;">人間は、理性と良心とを授けられており、互いに同胞の精神をもって行動しなければならない。</div>
+<p>Emoji: 👋🏽 👩‍👩‍👧‍👦 🏳️‍🌈 🇪🇸 🇬🇷 ✈️ 🎉 ❤️‍🔥</p>
+</section>
+
+<section class="sample">
+<h2>Lists, a table and a figure</h2>
+<ul>
+<li><a href="#a">A link</a> with <code>code</code>, <kbd>Ctrl</kbd>+<kbd>C</kbd>, <sup>super</sup> and <sub>sub</sub>.</li>
+<li><s>Struck</s>, <u>underlined</u>, <mark>marked</mark> and <small>small</small> text.</li>
+</ul>
+<table>
+<thead><tr><th>Language</th><th>Script</th><th>Direction</th></tr></thead>
+<tbody>
+<tr><td>Arabic</td><td>Arabic</td><td>right to left</td></tr>
+<tr><td>Hindi</td><td>Devanagari</td><td>left to right</td></tr>
+<tr><td>Japanese</td><td>Kanji, kana</td><td>both, and vertical</td></tr>
+</tbody>
+</table>
+<figure>
+<svg viewBox="0 0 200 80" width="100%" height="120" role="img">
+<defs><linearGradient id="g"><stop offset="0" stop-color="#36c"/><stop offset="1" stop-color="#c63"/></linearGradient></defs>
+<rect x="5" y="5" width="190" height="70" rx="12" fill="url(#g)"/>
+<text x="100" y="48" font-size="18" text-anchor="middle" fill="white">SVG text · ελληνικά</text>
+</svg>
+<figcaption>An inline SVG with a gradient and text.</figcaption>
+</figure>
+<details><summary>Details</summary><p>Hidden text that shows when the details open.</p></details>
+<blockquote>Quoted text, in a block of its own.</blockquote>
+</section>
+
+<script>
+// A longer page: the samples again, a few times.
+const samples = [...document.querySelectorAll(".sample")];
+for (let i = 0; i < 3; i++) {
+    for (const sample of samples)
+        document.body.append(sample.cloneNode(true));
+}
+
+browse.page(async () => {
+    await document.fonts.ready;
+    await browse.scrollThrough(12);
+    for (const size of ["20px", "15px", ""]) {
+        document.body.style.fontSize = size;
+        await browse.sleep(300);
+    }
+    const range = document.createRange();
+    range.setStart(document.querySelector("[lang=ar]"), 0);
+    range.setEnd(document.querySelector("[lang=ko]"), 1);
+    getSelection().addRange(range);
+    range.getClientRects();
+    await browse.sleep(300);
+    getSelection().removeAllRanges();
+    for (const details of document.querySelectorAll("details"))
+        details.open = true;
+    await browse.scrollThrough(6);
+});
+</script>

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video</title>
+<link rel="stylesheet" href="style.css">
+<script src="browse.js"></script>
+<header><strong>Video</strong> · MP4 (H.264, AAC) and WebM (VP9, Opus), with a seek</header>
+<video id="video" muted playsinline controls width="640" height="360"></video>
+<script>
+async function play(video, src) {
+    video.src = src;
+    await new Promise(resolve => {
+        video.oncanplay = resolve;
+        video.onerror = resolve;
+    });
+    await video.play().catch(() => {});
+    await browse.sleep(6000);
+    video.currentTime = 2;
+    await new Promise(resolve => {
+        video.onseeked = resolve;
+        setTimeout(resolve, 3000);
+    });
+    await browse.sleep(4000);
+    video.pause();
+    return video.error ? "error " + video.error.code : "played";
+}
+
+browse.page(async () => {
+    const video = document.getElementById("video");
+    const results = {};
+    for (const src of ["media/video.mp4", "media/video.webm"])
+        results[src] = await play(video, src);
+    browse.post("/event", { event: "video", results });
+});
+</script>
