@@ -1,4 +1,4 @@
-From 0f4a7ec6f40a0d44e12096382cf41cd70e2224be Mon Sep 17 00:00:00 2001
+From 4c3a35d2c6cb808816993f7723ccfd3af52b138d Mon Sep 17 00:00:00 2001
 From: "Alejandro G. Castro" <alex@igalia.com>
 Date: Sun, 18 Oct 2026 20:05:40 +0200
 Subject: [PATCH 3/5] webdriver: W3C client changes for wpe-android

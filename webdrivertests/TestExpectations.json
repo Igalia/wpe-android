@@ -26,11 +26,6 @@
             "test_should_issue_click_events": {"expected": {"wpe": {"status": ["PASS", "FAIL"]}}}
         }
     },
-    "imported/selenium/py/test/selenium/webdriver/common/element_attribute_tests.py": {
-        "subtests": {
-            "test_can_retrieve_the_current_value_of_atext_form_field_email_input": {"expected": {"wpe": {"status": ["PASS"]}}}
-        }
-    },
     "imported/selenium/py/test/selenium/webdriver/common/frame_switching_tests.py": {
         "subtests": {
             "test_should_be_able_to_click_in_aframe": {"expected": {"wpe": {"status": ["PASS", "FAIL"]}}},
@@ -40,7 +35,6 @@
     "imported/selenium/py/test/selenium/webdriver/common/interactions_tests.py": {
         "subtests": {
             "test_can_scroll_from_viewport_with_offset_by_amount": {"expected": {"wpe": {"status": ["PASS", "FAIL"], "bug": "webkit.org/b/184967"}}},
-            "test_context_click": {"expected": {"wpe": {"status": ["PASS"]}}},
             "test_errors_when_origin_offset_not_in_viewport": {"expected": {"wpe": {"status": ["FAIL"]}}},
             "test_sending_keys_to_element": {"expected": {"wpe": {"status": ["PASS", "FAIL"]}}}
         }
@@ -48,7 +42,6 @@
     "imported/selenium/py/test/selenium/webdriver/common/interactions_with_device_tests.py": {
         "subtests": {
             "test_can_scroll_from_viewport_with_offset_by_amount_with_wheel": {"expected": {"wpe": {"status": ["PASS", "FAIL"], "bug": "webkit.org/b/184967"}}},
-            "test_context_click_with_pointer": {"expected": {"wpe": {"status": ["PASS"]}}},
             "test_errors_when_origin_offset_not_in_viewport_with_wheel": {"expected": {"wpe": {"status": ["FAIL"]}}},
             "test_sending_keys_to_element_with_keyboard": {"expected": {"wpe": {"status": ["FAIL"]}}}
         }
@@ -73,6 +66,12 @@
             "test_numberpad_and_function_keys": {"expected": {"wpe": {"status": ["PASS"]}}}
         }
     },
+    "imported/selenium/py/test/selenium/webdriver/common/upload_tests.py": {
+        "subtests": {
+            "test_can_upload_file": {"expected": {"wpe": {"status": ["FAIL"]}}},
+            "test_can_upload_two_files": {"expected": {"wpe": {"status": ["FAIL"]}}}
+        }
+    },
     "imported/selenium/py/test/selenium/webdriver/common/visibility_tests.py": {
         "subtests": {
             "test_should_modify_the_visibility_of_an_element_dynamically": {"expected": {"wpe": {"status": ["FAIL"]}}}
@@ -80,7 +79,6 @@
     },
     "imported/selenium/py/test/selenium/webdriver/common/w3c_interaction_tests.py": {
         "subtests": {
-            "test_context_click": {"expected": {"wpe": {"status": ["PASS"]}}},
             "test_double_click": {"expected": {"wpe": {"status": ["PASS", "FAIL"]}}}
         }
     },
@@ -99,11 +97,6 @@
             "test_that_accessing_finding_an_element_after_window_is_closed_and_haventswitched_doesnt_crash": {"expected": {"wpe": {"status": ["FAIL"]}}}
         }
     },
-    "imported/selenium/py/test/selenium/webdriver/support/event_firing_webdriver_tests.py": {
-        "subtests": {
-            "test_can_use_key_input_with_event_firing_webdriver": {"expected": {"wpe": {"status": ["PASS"]}}}
-        }
-    },
     "imported/w3c/webdriver/tests/bidi": {"expected": {"wpe": {"status": ["SKIP"], "bug": "webkit.org/b/230615"}}},
     "imported/w3c/webdriver/tests/classic/accept_alert/accept.py": {
         "subtests": {
@@ -112,9 +105,6 @@
     },
     "imported/w3c/webdriver/tests/classic/back/back.py": {
         "subtests": {
-            "test_history_pushstate": {"expected": {"wpe": {"status": ["PASS"]}}},
-            "test_no_browsing_history": {"expected": {"wpe": {"status": ["PASS"]}}},
-            "test_no_top_browsing_context": {"expected": {"wpe": {"status": ["PASS"]}}},
             "test_seen_nodes[https coop]": {"expected": {"wpe": {"status": ["PASS"]}}},
             "test_seen_nodes[https]": {"expected": {"wpe": {"status": ["PASS"]}}}
         }
@@ -197,7 +187,6 @@
     },
     "imported/w3c/webdriver/tests/classic/execute_script/execute.py": {
         "subtests": {
-            "test_no_top_browsing_context": {"expected": {"wpe": {"status": ["PASS"]}}},
             "test_opening_new_window_keeps_current_window_handle": {"expected": {"wpe": {"status": ["FAIL"]}}}
         }
     },
@@ -209,11 +198,6 @@
     "imported/w3c/webdriver/tests/classic/find_element/iframe.py": {
         "subtests": {
             "test_find_element_in_frame[cross_origin]": {"expected": {"wpe": {"status": ["PASS"]}}}
-        }
-    },
-    "imported/w3c/webdriver/tests/classic/find_element_from_element/find.py": {
-        "subtests": {
-            "test_no_top_browsing_context": {"expected": {"wpe": {"status": ["PASS"]}}}
         }
     },
     "imported/w3c/webdriver/tests/classic/find_element_from_element/iframe.py": {
@@ -235,11 +219,6 @@
     "imported/w3c/webdriver/tests/classic/find_elements/iframe.py": {
         "subtests": {
             "test_find_elements_in_frame[cross_origin]": {"expected": {"wpe": {"status": ["PASS"]}}}
-        }
-    },
-    "imported/w3c/webdriver/tests/classic/find_elements_from_element/find.py": {
-        "subtests": {
-            "test_no_top_browsing_context": {"expected": {"wpe": {"status": ["PASS"]}}}
         }
     },
     "imported/w3c/webdriver/tests/classic/find_elements_from_element/iframe.py": {
@@ -357,6 +336,12 @@
             "test_window_with_frame[cross_origin]": {"expected": {"wpe": {"status": ["PASS"]}}}
         }
     },
+    "imported/w3c/webdriver/tests/classic/get_window_handles/popup.py": {
+        "subtests": {
+            "test_popup_with_opener[cross_origin]": {"expected": {"wpe": {"status": ["FAIL"]}}},
+            "test_popup_with_opener[same_origin]": {"expected": {"wpe": {"status": ["FAIL"]}}}
+        }
+    },
     "imported/w3c/webdriver/tests/classic/is_element_enabled/enabled.py": {
         "subtests": {
             "test_xml": {"expected": {"wpe": {"status": ["PASS"]}}}
@@ -381,7 +366,6 @@
     },
     "imported/w3c/webdriver/tests/classic/navigate_to/navigate.py": {
         "subtests": {
-            "test_no_top_browsing_context": {"expected": {"wpe": {"status": ["PASS"]}}},
             "test_seen_nodes[https coop]": {"expected": {"wpe": {"status": ["PASS"]}}},
             "test_seen_nodes[https]": {"expected": {"wpe": {"status": ["PASS"]}}}
         }

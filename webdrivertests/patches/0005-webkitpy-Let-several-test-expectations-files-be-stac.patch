@@ -1,4 +1,4 @@
-From d507ed2a213a4b558bd41d681d3192312be6d271 Mon Sep 17 00:00:00 2001
+From a1e2b9635ab807e1c2f4c21b7804f97a7b8bc27d Mon Sep 17 00:00:00 2001
 From: "Alejandro G. Castro" <alex@igalia.com>
 Date: Sun, 18 Oct 2026 21:17:47 +0200
 Subject: [PATCH 5/5] webkitpy: Let several test expectations files be stacked
@@ -12,7 +12,7 @@ WebDriverTests/TestExpectations.json.
  1 file changed, 30 insertions(+), 5 deletions(-)
 
 diff --git a/Tools/Scripts/webkitpy/common/test_expectations.py b/Tools/Scripts/webkitpy/common/test_expectations.py
-index bfd0b487..c5f37172 100644
+index c3f0f8f0..0e7afe35 100644
 --- a/Tools/Scripts/webkitpy/common/test_expectations.py
 +++ b/Tools/Scripts/webkitpy/common/test_expectations.py
 @@ -42,11 +42,36 @@ class TestExpectations(object):

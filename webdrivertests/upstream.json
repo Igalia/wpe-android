@@ -1,6 +1,6 @@
 {
     "repository": "https://github.com/WebKit/WebKit.git",
-    "revision": "744b5b21697afbc2ce56f1df9c40bee7c1168bee",
+    "revision": "df47ac8c14ae1e38d5622b1a9937ba61f8940064",
     "paths": [
         "WebDriverTests",
         "Tools/Scripts/webkitpy",

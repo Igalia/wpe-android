@@ -1,4 +1,4 @@
-From a0a6dfca07f52636cd855803abea0eef1d5ff767 Mon Sep 17 00:00:00 2001
+From 298a6bab2176a0358ff6c7b1ad50e25fd51774f1 Mon Sep 17 00:00:00 2001
 From: "Alejandro G. Castro" <alex@igalia.com>
 Date: Sun, 18 Oct 2026 20:05:40 +0200
 Subject: [PATCH 2/5] webdriver: Selenium changes for wpe-android
