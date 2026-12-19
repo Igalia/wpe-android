@@ -9,8 +9,10 @@ Measurements, each optional (-w):
   browse        one round of the browse pages: how long each page took to load, and the parts of the app page
 
 The APKs must be builds of the same package, signed with the same key, as each turn installs one over the other
-(adb install -r). The pages come from build/pgo/www (tools/pgo/fetch-benchmarks), served like tools/pgo/train
-serves them. The device stays awake and in portrait while it runs, and gets --cooldown seconds before each turn.
+(adb install -r). NAME=@<package> measures an app that is installed already, e.g. a browser to compare with: it is
+neither installed again nor cleared, and opens the pages with VIEW intents. The pages come from build/pgo/www
+(tools/pgo/fetch-benchmarks), served like tools/pgo/train serves them. The device stays awake and in portrait while it
+runs, and gets --cooldown seconds before each turn.
 """
 
 import argparse
@@ -63,9 +65,10 @@ def summarize(values):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("apks", nargs="+", metavar="NAME=APK", help="The builds to compare, the first as the base")
+    parser.add_argument("apks", nargs="+", metavar="NAME=APK",
+                        help="The builds to compare, the first as the base; NAME=@<package> for an installed app")
     parser.add_argument("-s", "--serial", help="The device to use (default: ANDROID_SERIAL, or the only one)")
-    parser.add_argument("--package", required=True, help="The package of the APKs")
+    parser.add_argument("--package", help="The package of the APKs")
     parser.add_argument("-w", "--measurements", default=",".join(MEASUREMENTS),
                         help="Comma-separated, among %s (default: %%(default)s)" % ", ".join(MEASUREMENTS))
     parser.add_argument("-n", "--runs", type=int, default=3, help="Turns of each build (default: %(default)s)")
@@ -81,12 +84,20 @@ def main():
     parser.add_argument("--clear-data", action="store_true", help="As in tools/pgo/train")
     args = parser.parse_args()
 
+    serial = args.serial or os.environ.get("ANDROID_SERIAL")
     builds = []
     for item in args.apks:
         name, _, apk = item.partition("=")
+        if apk.startswith("@"):
+            device = Device(serial, apk[1:])
+            builds.append((name, None, device, Opener(device, "intent"), False))
+            continue
         if not apk or not os.path.isfile(apk):
-            stop("not NAME=APK: %s" % item)
-        builds.append((name, os.path.abspath(apk)))
+            stop("not NAME=APK or NAME=@<package>: %s" % item)
+        if not args.package:
+            stop("--package names the package of the APKs")
+        device = Device(serial, args.package)
+        builds.append((name, os.path.abspath(apk), device, Opener(device, args.open), args.clear_data))
     measurements = args.measurements.split(",")
     unknown = [m for m in measurements if m not in MEASUREMENTS]
     if unknown:
@@ -96,14 +107,22 @@ def main():
 
     run_name = datetime.now().strftime("%Y%m%d-%H%M%S")
     os.makedirs(args.output, exist_ok=True)
-    device = Device(args.serial or os.environ.get("ANDROID_SERIAL"), args.package)
+    device = builds[0][2]
+
+    def version(package):
+        for line in device.shell("dumpsys", "package", package, check=False).splitlines():
+            if line.strip().startswith("versionName="):
+                return line.split("=", 1)[1]
+        return None
+
     results = {
         "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "device": {key: device.shell("getprop", prop) for key, prop in [
             ("model", "ro.product.model"), ("fingerprint", "ro.build.fingerprint"), ("soc", "ro.soc.model")]},
-        "package": args.package,
         "measurements": measurements,
-        "builds": {name: {"apk": apk, "sizes": apk_sizes(apk), "samples": {}} for name, apk in builds},
+        "builds": {name: {"apk": apk, "package": build_device.package, "version": version(build_device.package),
+                          "sizes": apk_sizes(apk) if apk else None, "samples": {}}
+                   for name, apk, build_device, _, _ in builds},
         "turns": [],
     }
     output = os.path.join(args.output, "%s.json" % run_name)
@@ -112,7 +131,6 @@ def main():
         results["builds"][name]["samples"].setdefault(key, []).append(value)
 
     server = make_server(device, args.port, args.serve_on_device)
-    opener = Opener(device, args.open)
     saved_settings = [(namespace, key, device.shell("settings", "get", namespace, key))
                       for namespace, key, _ in SETTINGS]
     try:
@@ -122,23 +140,26 @@ def main():
         for run in range(args.first_run, args.first_run + args.runs):
             # A different build first in each run.
             order = builds[run % len(builds):] + builds[:run % len(builds)]
-            for name, apk in order:
-                log("run %d, %s: installing %s" % (run + 1, name, apk))
-                device.shell("am", "force-stop", args.package, check=False)
-                device.run("install", "-r", apk)
+            for name, apk, device, opener, clear_data in order:
+                device.shell("am", "force-stop", device.package, check=False)
+                if apk:
+                    log("run %d, %s: installing %s" % (run + 1, name, apk))
+                    device.run("install", "-r", apk)
+                else:
+                    log("run %d, %s: %s as installed" % (run + 1, name, device.package))
                 log("cooling down for %d s (battery at %s °C)" % (args.cooldown, temperature(device)))
                 time.sleep(args.cooldown)
                 turn = {"run": run, "build": name, "temperature": temperature(device), "started": time.time()}
                 device.shell("input", "keyevent", "KEYCODE_WAKEUP")
                 for measurement in measurements:
-                    device.shell("am", "force-stop", args.package)
-                    if args.clear_data:
-                        device.shell("pm", "clear", args.package)
+                    device.shell("am", "force-stop", device.package)
+                    if clear_data:
+                        device.shell("pm", "clear", device.package)
                     if measurement == "start":
                         # A first start after the install or the clear does more work than the others: leave it out.
                         device.launch()
                         for _ in range(args.starts):
-                            device.shell("am", "force-stop", args.package)
+                            device.shell("am", "force-stop", device.package)
                             time.sleep(2)
                             total = device.launch()
                             record(name, "start", total)
@@ -168,7 +189,7 @@ def main():
                                     record(name, "app " + part, ms)
                     else:
                         record(name, measurement, result.get("score"))
-                device.shell("am", "force-stop", args.package)
+                device.shell("am", "force-stop", device.package)
                 turn["seconds"] = round(time.time() - turn["started"])
                 results["turns"].append(turn)
                 with open(output, "w") as f:
@@ -188,11 +209,11 @@ def main():
         json.dump(results, f, indent=2)
 
     keys = sorted({key for build in results["builds"].values() for key in build["summary"]})
-    print("\n%-26s" % "median" + "".join("%16s" % name for name, _ in builds))
+    print("\n%-26s" % "median" + "".join("%16s" % name for name, *_ in builds))
     for key in keys:
         line = "%-26s" % key
         base_summary = results["builds"][base]["summary"].get(key)
-        for name, _ in builds:
+        for name, *_ in builds:
             summary = results["builds"][name]["summary"].get(key)
             if not summary:
                 line += "%16s" % "-"
