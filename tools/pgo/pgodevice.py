@@ -100,7 +100,10 @@ class Opener:
     def open(self, url):
         device = self.device
         if self.mode == "intent":
-            device.shell("am", "start", "-a", "android.intent.action.VIEW", "-d", url, device.package)
+            # The same application id each time, so that browsers like Chrome load the page in the tab they opened
+            # for the last one instead of opening a tab for each.
+            device.shell("am", "start", "-a", "android.intent.action.VIEW", "-d", url, "--es",
+                         "com.android.browser.application_id", "org.wpewebkit.pgo", device.package)
             return
         field = None
         deadline = time.monotonic() + 30
