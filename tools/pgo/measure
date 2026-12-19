@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Compares builds of an app on an Android device, e.g. without PGO and with WebKit's profile (docs/pgo.md): installs
+each APK in turn and measures it, in an order that rotates with each run, so that the device's temperature and the
+time of the run weigh on each build alike.
+
+Measurements, each optional (-w):
+  sp3, js2, mm  the scores of Speedometer 3.1, JetStream 2.2 and MotionMark 1.3.1
+  start         cold starts: TotalTime of `am start -W` after a force-stop, --starts times per turn
+  browse        one round of the browse pages: how long each page took to load, and the parts of the app page
+
+The APKs must be builds of the same package, signed with the same key, as each turn installs one over the other
+(adb install -r). The pages come from build/pgo/www (tools/pgo/fetch-benchmarks), served like tools/pgo/train
+serves them. The device stays awake and in portrait while it runs, and gets --cooldown seconds before each turn.
+"""
+
+import argparse
+import json
+import os
+import statistics
+import time
+import zipfile
+from datetime import datetime, timezone
+
+from pgodevice import ROOT_DIR, WWW_DIR, Device, Opener, log, make_server, stop
+
+# Measurement: page (with {label}), seconds to wait for its score.
+PAGES = {
+    "sp3": ("Speedometer3/index.html?startAutomatically&iterationCount=10&label={label}", 25 * 60),
+    "js2": ("JetStream2/index.html?label={label}", 15 * 60),
+    "mm": ("MotionMark/index.html?label={label}", 15 * 60),
+    "browse": ("browse/index.html?rounds=1&label={label}", 10 * 60),
+}
+MEASUREMENTS = ["sp3", "js2", "mm", "start", "browse"]
+SETTINGS = [
+    ("global", "stay_on_while_plugged_in", "7"),
+    ("system", "accelerometer_rotation", "0"),
+    ("system", "user_rotation", "0"),
+]
+
+
+def apk_sizes(apk):
+    with zipfile.ZipFile(apk) as z:
+        libraries = [i for i in z.infolist() if i.filename.endswith(".so") or ".so." in i.filename]
+        webkit = next((i.file_size for i in libraries if i.filename.endswith("/libWPEWebKit-2.0.so")), None)
+        return {"apk": os.path.getsize(apk), "native_libraries": sum(i.file_size for i in libraries),
+                "libWPEWebKit": webkit}
+
+
+def temperature(device):
+    for line in device.shell("dumpsys", "battery", check=False).splitlines():
+        if line.strip().startswith("temperature:"):
+            return int(line.split(":")[1]) / 10
+    return None
+
+
+def summarize(values):
+    values = [v for v in values if v is not None]
+    if not values:
+        return None
+    return {"n": len(values), "median": statistics.median(values), "mean": statistics.mean(values),
+            "stdev": statistics.stdev(values) if len(values) > 1 else 0.0, "min": min(values), "max": max(values)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("apks", nargs="+", metavar="NAME=APK", help="The builds to compare, the first as the base")
+    parser.add_argument("-s", "--serial", help="The device to use (default: ANDROID_SERIAL, or the only one)")
+    parser.add_argument("--package", required=True, help="The package of the APKs")
+    parser.add_argument("-w", "--measurements", default=",".join(MEASUREMENTS),
+                        help="Comma-separated, among %s (default: %%(default)s)" % ", ".join(MEASUREMENTS))
+    parser.add_argument("-n", "--runs", type=int, default=3, help="Turns of each build (default: %(default)s)")
+    parser.add_argument("--first-run", type=int, default=0,
+                        help="Number of the first run, to go on with the rotation of an earlier measure (default: 0)")
+    parser.add_argument("--starts", type=int, default=5, help="Cold starts per turn (default: %(default)s)")
+    parser.add_argument("--cooldown", type=int, default=60, help="Seconds before each turn (default: %(default)s)")
+    parser.add_argument("-o", "--output", default=os.path.join(ROOT_DIR, "build", "pgo", "measure"),
+                        help="Where the results go (default: %(default)s/<date>.json)")
+    parser.add_argument("--port", type=int, default=8131, help="Port of the page server (default: %(default)s)")
+    parser.add_argument("--serve-on-device", action="store_true", help="As in tools/pgo/train")
+    parser.add_argument("--open", choices=["intent", "address-field"], default="intent", help="As in tools/pgo/train")
+    parser.add_argument("--clear-data", action="store_true", help="As in tools/pgo/train")
+    args = parser.parse_args()
+
+    builds = []
+    for item in args.apks:
+        name, _, apk = item.partition("=")
+        if not apk or not os.path.isfile(apk):
+            stop("not NAME=APK: %s" % item)
+        builds.append((name, os.path.abspath(apk)))
+    measurements = args.measurements.split(",")
+    unknown = [m for m in measurements if m not in MEASUREMENTS]
+    if unknown:
+        stop("unknown measurements: %s" % ", ".join(unknown))
+    if any(m in PAGES for m in measurements) and not os.path.isdir(WWW_DIR):
+        stop("no pages in %s: run tools/pgo/fetch-benchmarks" % WWW_DIR)
+
+    run_name = datetime.now().strftime("%Y%m%d-%H%M%S")
+    os.makedirs(args.output, exist_ok=True)
+    device = Device(args.serial or os.environ.get("ANDROID_SERIAL"), args.package)
+    results = {
+        "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "device": {key: device.shell("getprop", prop) for key, prop in [
+            ("model", "ro.product.model"), ("fingerprint", "ro.build.fingerprint"), ("soc", "ro.soc.model")]},
+        "package": args.package,
+        "measurements": measurements,
+        "builds": {name: {"apk": apk, "sizes": apk_sizes(apk), "samples": {}} for name, apk in builds},
+        "turns": [],
+    }
+    output = os.path.join(args.output, "%s.json" % run_name)
+
+    def record(name, key, value):
+        results["builds"][name]["samples"].setdefault(key, []).append(value)
+
+    server = make_server(device, args.port, args.serve_on_device)
+    opener = Opener(device, args.open)
+    saved_settings = [(namespace, key, device.shell("settings", "get", namespace, key))
+                      for namespace, key, _ in SETTINGS]
+    try:
+        for namespace, key, value in SETTINGS:
+            device.shell("settings", "put", namespace, key, value)
+        server.start()
+        for run in range(args.first_run, args.first_run + args.runs):
+            # A different build first in each run.
+            order = builds[run % len(builds):] + builds[:run % len(builds)]
+            for name, apk in order:
+                log("run %d, %s: installing %s" % (run + 1, name, apk))
+                device.shell("am", "force-stop", args.package, check=False)
+                device.run("install", "-r", apk)
+                log("cooling down for %d s (battery at %s °C)" % (args.cooldown, temperature(device)))
+                time.sleep(args.cooldown)
+                turn = {"run": run, "build": name, "temperature": temperature(device), "started": time.time()}
+                device.shell("input", "keyevent", "KEYCODE_WAKEUP")
+                for measurement in measurements:
+                    device.shell("am", "force-stop", args.package)
+                    if args.clear_data:
+                        device.shell("pm", "clear", args.package)
+                    if measurement == "start":
+                        # A first start after the install or the clear does more work than the others: leave it out.
+                        device.launch()
+                        for _ in range(args.starts):
+                            device.shell("am", "force-stop", args.package)
+                            time.sleep(2)
+                            total = device.launch()
+                            record(name, "start", total)
+                            time.sleep(3)
+                        starts = results["builds"][name]["samples"]["start"][-args.starts:]
+                        log("%s: cold starts %s ms" % (name, starts))
+                        continue
+                    page, timeout = PAGES[measurement]
+                    label = "%s-%d-%s-%s" % (run_name, run, name, measurement)
+                    url = "http://127.0.0.1:%d/%s" % (args.port, page.format(label=label))
+                    first_event = len(server.events)
+                    if opener.mode != "intent":
+                        device.launch()
+                    opener.open(url)
+                    result = server.wait(label, timeout)
+                    if not result:
+                        log("%s: no score for %s after %d s" % (name, measurement, timeout))
+                        continue
+                    if measurement == "browse":
+                        for event in server.events[first_event:]:
+                            if event.get("label") != label:
+                                continue
+                            if event.get("event") == "page" and event.get("load") is not None:
+                                record(name, "load " + event["page"], event["load"])
+                            elif event.get("event") == "app":
+                                for part, ms in event["ms"].items():
+                                    record(name, "app " + part, ms)
+                    else:
+                        record(name, measurement, result.get("score"))
+                device.shell("am", "force-stop", args.package)
+                turn["seconds"] = round(time.time() - turn["started"])
+                results["turns"].append(turn)
+                with open(output, "w") as f:
+                    json.dump(results, f, indent=2)
+    finally:
+        server.stop()
+        for namespace, key, value in saved_settings:
+            if value == "null":
+                device.shell("settings", "delete", namespace, key, check=False)
+            else:
+                device.shell("settings", "put", namespace, key, value, check=False)
+
+    base = builds[0][0]
+    for name, build in results["builds"].items():
+        build["summary"] = {key: summarize(values) for key, values in build["samples"].items()}
+    with open(output, "w") as f:
+        json.dump(results, f, indent=2)
+
+    keys = sorted({key for build in results["builds"].values() for key in build["summary"]})
+    print("\n%-26s" % "median" + "".join("%16s" % name for name, _ in builds))
+    for key in keys:
+        line = "%-26s" % key
+        base_summary = results["builds"][base]["summary"].get(key)
+        for name, _ in builds:
+            summary = results["builds"][name]["summary"].get(key)
+            if not summary:
+                line += "%16s" % "-"
+                continue
+            cell = "%.4g" % summary["median"]
+            if name != base and base_summary and base_summary["median"]:
+                cell += " (%+.1f%%)" % (100 * (summary["median"] / base_summary["median"] - 1))
+            line += "%16s" % cell
+        print(line)
+    print("Scores: higher is better; start, load and app times (ms): lower is better.")
+    print(output)
+
+
+if __name__ == "__main__":
+    main()
