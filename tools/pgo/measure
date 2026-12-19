@@ -23,7 +23,7 @@ import time
 import zipfile
 from datetime import datetime, timezone
 
-from pgodevice import ROOT_DIR, WWW_DIR, Device, Opener, log, make_server, stop
+from pgodevice import ROOT_DIR, WWW_DIR, Device, Opener, log, make_server, stop, thermal
 
 # Measurement: page (with {label}), seconds to wait for its score.
 PAGES = {
@@ -76,6 +76,11 @@ def main():
                         help="Number of the first run, to go on with the rotation of an earlier measure (default: 0)")
     parser.add_argument("--starts", type=int, default=5, help="Cold starts per turn (default: %(default)s)")
     parser.add_argument("--cooldown", type=int, default=60, help="Seconds before each turn (default: %(default)s)")
+    parser.add_argument("--cool-to", type=float, metavar="CELSIUS",
+                        help="Then wait until the battery is at this temperature or below, so that every turn starts "
+                             "as warm as the others (at most --cool-max seconds)")
+    parser.add_argument("--cool-max", type=int, default=900,
+                        help="Longest wait for --cool-to, in seconds (default: %(default)s)")
     parser.add_argument("-o", "--output", default=os.path.join(ROOT_DIR, "build", "pgo", "measure"),
                         help="Where the results go (default: %(default)s/<date>.json)")
     parser.add_argument("--port", type=int, default=8131, help="Port of the page server (default: %(default)s)")
@@ -127,8 +132,12 @@ def main():
     }
     output = os.path.join(args.output, "%s.json" % run_name)
 
-    def record(name, key, value):
+    def record(name, key, value, before=None):
         results["builds"][name]["samples"].setdefault(key, []).append(value)
+        if before is not None:
+            # How warm the device was when the sample started and ended: a benchmark that runs warmer runs slower.
+            results["builds"][name].setdefault("thermal", {}).setdefault(key, []).append(
+                {"before": before, "after": thermal(device)})
 
     server = make_server(device, args.port, args.serve_on_device)
     saved_settings = [(namespace, key, device.shell("settings", "get", namespace, key))
@@ -149,7 +158,14 @@ def main():
                     log("run %d, %s: %s as installed" % (run + 1, name, device.package))
                 log("cooling down for %d s (battery at %s °C)" % (args.cooldown, temperature(device)))
                 time.sleep(args.cooldown)
-                turn = {"run": run, "build": name, "temperature": temperature(device), "started": time.time()}
+                if args.cool_to is not None:
+                    waited = 0
+                    while temperature(device) > args.cool_to and waited < args.cool_max:
+                        time.sleep(15)
+                        waited += 15
+                    log("battery at %s °C after %d s more" % (temperature(device), waited))
+                turn = {"run": run, "build": name, "temperature": temperature(device), "thermal": thermal(device),
+                        "started": time.time()}
                 device.shell("input", "keyevent", "KEYCODE_WAKEUP")
                 for measurement in measurements:
                     device.shell("am", "force-stop", device.package)
@@ -173,6 +189,7 @@ def main():
                     first_event = len(server.events)
                     if opener.mode != "intent":
                         device.launch()
+                    before = thermal(device)
                     opener.open(url)
                     result = server.wait(label, timeout)
                     if not result:
@@ -188,7 +205,7 @@ def main():
                                 for part, ms in event["ms"].items():
                                     record(name, "app " + part, ms)
                     else:
-                        record(name, measurement, result.get("score"))
+                        record(name, measurement, result.get("score"), before)
                 device.shell("am", "force-stop", device.package)
                 turn["seconds"] = round(time.time() - turn["started"])
                 results["turns"].append(turn)
