@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Form</title>
+<link rel="stylesheet" href="style.css">
+<script src="browse.js"></script>
+<header><strong>Form</strong> · fields, validation and an editable text</header>
+<form id="form" class="card" onsubmit="return false">
+<p><label>Name <input name="name" required autocomplete="name"></label></p>
+<p><label>Email <input name="email" type="email" required autocomplete="email"></label></p>
+<p><label>Phone <input name="phone" type="tel" pattern="[0-9 +]+"></label></p>
+<p><label>Age <input name="age" type="number" min="0" max="150"></label></p>
+<p><label>Date <input name="date" type="date"></label></p>
+<p><label>Colour <input name="colour" type="color" value="#3060c0"></label></p>
+<p><label>Volume <input name="volume" type="range" min="0" max="100"></label></p>
+<p><label>Country <select name="country">
+<option>Spain</option><option>Greece</option><option>Japan</option><option>India</option><option>Egypt</option>
+</select></label></p>
+<p><label><input type="checkbox" name="news"> News</label>
+<label><input type="radio" name="plan" value="a" checked> A</label>
+<label><input type="radio" name="plan" value="b"> B</label></p>
+<p><label>Message<br><textarea name="message" rows="5" cols="40"></textarea></label></p>
+<p><button>Send</button></p>
+</form>
+<div class="card" id="editor" contenteditable="true"><p>An editable text: some of it becomes <b>bold</b>.</p></div>
+<script>
+browse.page(async () => {
+    const form = document.getElementById("form");
+    const values = {
+        name: "Ada Lovelace", email: "ada@example.org", phone: "+44 20 7946 0000", age: "36", date: "1815-12-10",
+        message: "Ελληνικά, العربية, 日本語 and English in one message.\n".repeat(10),
+    };
+    for (const element of form.elements) {
+        element.focus();
+        if (element.name in values) {
+            element.value = values[element.name];
+            element.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        element.blur();
+        await browse.sleep(60);
+    }
+    form.elements.volume.value = 70;
+    form.elements.country.selectedIndex = 2;
+    form.elements.news.checked = true;
+    form.checkValidity();
+    form.elements.email.value = "not an email";
+    form.reportValidity();
+    new FormData(form);
+
+    const editor = document.getElementById("editor");
+    editor.focus();
+    const selection = getSelection();
+    selection.selectAllChildren(editor);
+    selection.collapseToEnd();
+    for (let i = 0; i < 5; i++) {
+        document.execCommand("insertText", false, " More text, ελληνικά, " + i + ".");
+        await browse.sleep(50);
+    }
+    selection.selectAllChildren(editor);
+    document.execCommand("bold");
+    document.execCommand("italic");
+    document.execCommand("insertUnorderedList");
+    document.execCommand("undo");
+    editor.blur();
+    await browse.scrollThrough(3);
+});
+</script>

@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App</title>
+<link rel="stylesheet" href="style.css">
+<script src="browse.js"></script>
+<header><strong>App</strong> · Intl, text, WebCrypto, compression, storage, IndexedDB, WebGL</header>
+<div class="card" id="log"></div>
+<canvas id="gl" width="480" height="270"></canvas>
+<script>
+function note(text) {
+    const line = document.createElement("div");
+    line.textContent = text;
+    document.getElementById("log").append(line);
+}
+
+async function intl(records) {
+    const locales = ["en-US", "es-ES", "de-DE", "ar-EG", "hi-IN", "ja-JP", "zh-CN", "ru-RU", "th-TH"];
+    const now = new Date(Date.UTC(2026, 11, 19, 12, 0));
+    for (const locale of locales) {
+        new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" }).format(1234567.891);
+        new Intl.NumberFormat(locale, { notation: "compact" }).format(98765432);
+        new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "long", timeZone: "Asia/Tokyo" }).format(now);
+        new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-1, "day");
+        new Intl.PluralRules(locale).select(3);
+        new Intl.ListFormat(locale).format(["a", "b", "c"]);
+        const names = records.map(record => record.name);
+        names.sort(new Intl.Collator(locale).compare);
+    }
+    const text = [...document.querySelectorAll("script")].map(s => s.textContent).join(" ") +
+                 records.map(record => record.name).join(" ");
+    for (const granularity of ["grapheme", "word", "sentence"])
+        [...new Intl.Segmenter("en", { granularity }).segment(text)].length;
+    text.normalize("NFD").normalize("NFC").toLocaleUpperCase("tr").toLocaleLowerCase("el");
+    note("Intl: " + locales.length + " locales");
+}
+
+function textWork(records) {
+    const json = JSON.stringify(records);
+    for (let i = 0; i < 20; i++)
+        JSON.parse(json);
+    const pattern = /(\p{L}+)\s+(\p{L}+)/gu;
+    let matches = 0;
+    for (let i = 0; i < 20; i++)
+        matches += [...json.matchAll(pattern)].length;
+    const encoded = new TextEncoder().encode(json);
+    new TextDecoder("utf-8").decode(encoded);
+    note("JSON and regular expressions: " + matches + " matches");
+}
+
+async function webCrypto(bytes) {
+    for (const hash of ["SHA-1", "SHA-256", "SHA-512"])
+        await window.crypto.subtle.digest(hash, bytes);
+    const key = await window.crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+    const iv = window.crypto.getRandomValues(new Uint8Array(12));
+    const sealed = await window.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes);
+    await window.crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, sealed);
+    const pair = await window.crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false,
+                                                        ["sign", "verify"]);
+    const signature = await window.crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, bytes);
+    await window.crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pair.publicKey, signature, bytes);
+    note("WebCrypto: " + bytes.length + " bytes");
+}
+
+async function compression(bytes) {
+    for (const format of ["gzip", "deflate"]) {
+        const compressed = await new Response(new Blob([bytes]).stream()
+            .pipeThrough(new CompressionStream(format))).arrayBuffer();
+        await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream(format))).arrayBuffer();
+    }
+    note("Compression streams");
+}
+
+async function storage(records) {
+    for (const record of records.slice(0, 300))
+        localStorage.setItem("record-" + record.id, JSON.stringify(record));
+    for (const record of records.slice(0, 300))
+        JSON.parse(localStorage.getItem("record-" + record.id));
+    localStorage.clear();
+
+    const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("browse", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("records", { keyPath: "id" })
+                                                      .createIndex("city", "city");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+        const transaction = db.transaction("records", "readwrite");
+        for (const record of records)
+            transaction.objectStore("records").put(record);
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+    });
+    const count = await new Promise(resolve => {
+        const request = db.transaction("records").objectStore("records").index("city").count();
+        request.onsuccess = () => resolve(request.result);
+    });
+    db.close();
+    await new Promise(resolve => {
+        const request = indexedDB.deleteDatabase("browse");
+        request.onsuccess = request.onerror = request.onblocked = resolve;
+    });
+    note("localStorage and IndexedDB: " + count + " records");
+}
+
+async function webgl() {
+    const gl = document.getElementById("gl").getContext("webgl");
+    if (!gl)
+        return;
+    const shader = (type, source) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, source);
+        gl.compileShader(s);
+        return s;
+    };
+    const program = gl.createProgram();
+    gl.attachShader(program, shader(gl.VERTEX_SHADER,
+        "attribute vec2 p; uniform float t; void main() { float c = cos(t), s = sin(t); " +
+        "gl_Position = vec4(c * p.x - s * p.y, s * p.x + c * p.y, 0, 1); }"));
+    gl.attachShader(program, shader(gl.FRAGMENT_SHADER,
+        "precision mediump float; uniform float t; void main() { gl_FragColor = vec4(abs(sin(t)), 0.4, 0.8, 1); }"));
+    gl.linkProgram(program);
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0.8, -0.7, -0.6, 0.7, -0.6]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    const time = gl.getUniformLocation(program, "t");
+    const started = performance.now();
+    await new Promise(resolve => {
+        function frame(now) {
+            gl.clearColor(0.1, 0.1, 0.1, 1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.uniform1f(time, (now - started) / 500);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+            if (now - started < 2000)
+                requestAnimationFrame(frame);
+            else
+                resolve();
+        }
+        requestAnimationFrame(frame);
+    });
+    note("WebGL");
+}
+
+browse.page(async () => {
+    const records = await (await fetch("media/data.json")).json();
+    const bytes = new TextEncoder().encode(JSON.stringify(records));
+    // Each part on its own: one that fails, e.g. WebCrypto outside a secure context, leaves the others to run. How
+    // long each took goes to tools/pgo/measure.
+    const parts = { intl: () => intl(records), text: () => textWork(records), crypto: () => webCrypto(bytes),
+                    compression: () => compression(bytes), storage: () => storage(records), webgl };
+    const ms = {};
+    for (const [name, part] of Object.entries(parts)) {
+        const started = performance.now();
+        try {
+            await part();
+            ms[name] = Math.round(performance.now() - started);
+        } catch (e) {
+            browse.post("/event", { event: "error", page: "app.html", message: String(e) });
+        }
+    }
+    browse.post("/event", { event: "app", ms });
+});
+</script>

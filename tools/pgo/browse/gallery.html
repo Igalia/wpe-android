@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gallery</title>
+<link rel="stylesheet" href="style.css">
+<script src="browse.js"></script>
+<header><strong>Gallery</strong> · JPEG, PNG, WebP, GIF and SVG images, transforms, filters, a canvas</header>
+<div class="grid" id="grid"></div>
+<p><canvas id="canvas" width="640" height="360"></canvas></p>
+<script>
+browse.page(async () => {
+    const images = await (await fetch("media/images.json")).json();
+    const grid = document.getElementById("grid");
+    const loads = [];
+    for (const [i, name] of images.entries()) {
+        const img = new Image();
+        img.src = "media/" + name;
+        img.alt = name;
+        if (i > 24)
+            img.loading = "lazy";
+        loads.push(img.decode().catch(() => {}));
+        grid.append(img);
+    }
+    await Promise.all(loads.slice(0, 24));
+    grid.classList.add("animate");
+    await browse.sleep(1000);
+    grid.classList.remove("animate");
+    await browse.scrollThrough(10);
+    await Promise.all(loads);
+
+    // Draw some of the images into a canvas, and encode it in each format.
+    const canvas = document.getElementById("canvas");
+    const context = canvas.getContext("2d");
+    for (const [i, img] of [...grid.children].slice(0, 12).entries()) {
+        context.drawImage(img, (i % 4) * 160, Math.floor(i / 4) * 120, 160, 120);
+    }
+    context.font = "28px 'Web Sans'";
+    context.fillStyle = "white";
+    context.fillText("Canvas text, ελληνικά, 日本語", 20, 340);
+    for (const type of ["image/png", "image/jpeg", "image/webp"])
+        await new Promise(resolve => canvas.toBlob(resolve, type, 0.8));
+    canvas.scrollIntoView({ behavior: "smooth" });
+    await browse.sleep(800);
+});
+</script>

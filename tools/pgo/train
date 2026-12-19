@@ -8,6 +8,12 @@ copies files/pgo into <output>/<workload>/. The pages come from build/pgo/www (t
 by this script to the device over `adb reverse`, or from the device itself with --serve-on-device, so the device
 needs no network. Merge the result with tools/pgo/merge.
 
+Workloads:
+  sp3, js2, mm  Speedometer 3.1, JetStream 2.2 and MotionMark 1.3.1
+  browse        pages like those of everyday browsing (text in many scripts and fonts, images, a long list, a
+                script-heavy page, a form, video, back and forward), while the script scrolls with flings
+  sites         the HTTPS sites of --sites, which need the network, for TLS and HTTP/2
+
 While it runs, the device stays awake and in portrait; its settings are restored at the end.
 """
 
@@ -27,14 +33,24 @@ from pgodevice import ROOT_DIR, WWW_DIR, Device, Opener, log, make_server, stop
 DEFAULT_PACKAGE = "org.wpewebkit.tools.minibrowser"
 PROFILE_DIR = "files/pgo"
 
-# Workload: page (with {label}), seconds to wait for its score. A workload that times out keeps its profile: the
-# counts of what ran are still valid.
+# Workload: page (with {label}), seconds to wait for its score, whether the script flings the page meanwhile. A
+# workload that times out keeps its profile: the counts of what ran are still valid.
 WORKLOADS = {
-    "sp3": ("Speedometer3/index.html?startAutomatically&iterationCount=3&label={label}", 25 * 60),
-    "js2": ("JetStream2/index.html?label={label}", 10 * 60),
-    "mm": ("MotionMark/index.html?label={label}", 15 * 60),
+    "sp3": ("Speedometer3/index.html?startAutomatically&iterationCount=3&label={label}", 25 * 60, False),
+    "js2": ("JetStream2/index.html?label={label}", 10 * 60, False),
+    "mm": ("MotionMark/index.html?label={label}", 15 * 60, False),
+    "browse": ("browse/index.html?rounds=3&label={label}", 15 * 60, True),
+    "sites": (None, None, True),
 }
 DEFAULT_WORKLOADS = ["sp3", "js2", "mm"]
+# Seconds on each site of the sites workload.
+SITE_SECONDS = 25
+DEFAULT_SITES = [
+    "https://en.wikipedia.org/wiki/WebKit",
+    "https://developer.mozilla.org/en-US/docs/Web/HTML",
+    "https://webkit.org/blog/",
+    "https://github.com/WebKit/WebKit",
+]
 
 # The settings the script changes: (namespace, key, value during training).
 SETTINGS = [
@@ -82,10 +98,25 @@ def describe_webkit(apk, abi, output):
             return {"libWPEWebKit": name, "build_id": build_id(library), "size": os.path.getsize(library)}
 
 
+class Flinger:
+    """Flings the page up and down, a few times each way."""
+
+    def __init__(self, device):
+        self.device = device
+        self.count = 0
+
+    def __call__(self):
+        self.device.swipe(up=(self.count // 4) % 2 == 0)
+        self.count += 1
+
+
 def run_workload(device, server, opener, args, run_name, workload, output):
-    page, timeout = WORKLOADS[workload]
+    page, timeout, interact = WORKLOADS[workload]
     label = "%s-%s" % (run_name, workload)
-    url = "http://127.0.0.1:%d/%s" % (args.port, page.format(label=label))
+    if page:
+        url = "http://127.0.0.1:%d/%s" % (args.port, page.format(label=label))
+    else:
+        url = " ".join(args.sites)
 
     device.shell("am", "force-stop", device.package)
     if args.clear_data:
@@ -97,10 +128,22 @@ def run_workload(device, server, opener, args, run_name, workload, output):
     device.shell("input", "keyevent", "KEYCODE_WAKEUP")
     log("%s: %s" % (workload, url))
     started = time.monotonic()
-    if opener.mode != "intent":
+    tick = Flinger(device) if interact else None
+    if page:
+        if opener.mode != "intent":
+            device.launch()
+        opener.open(url)
+        result = server.wait(label, timeout, tick)
+    else:
         device.launch()
-    opener.open(url)
-    result = server.wait(label, timeout)
+        for site in args.sites:
+            log("%s: %s" % (workload, site))
+            opener.open(site)
+            deadline = time.monotonic() + SITE_SECONDS
+            while time.monotonic() < deadline:
+                time.sleep(3)
+                tick()
+        result = {"benchmark": "sites", "score": len(args.sites)}
     seconds = round(time.monotonic() - started)
     if not result:
         log("%s: no score after %d s, keeping the profile of what ran" % (workload, seconds))
@@ -165,7 +208,10 @@ def main():
                              "that do not handle VIEW intents (default: %(default)s)")
     parser.add_argument("--clear-data", action="store_true",
                         help="Clear the app's data before each workload, for apps that restore their tabs")
+    parser.add_argument("--sites", default=",".join(DEFAULT_SITES),
+                        help="Comma-separated HTTPS sites of the sites workload (default: %(default)s)")
     args = parser.parse_args()
+    args.sites = args.sites.split(",")
 
     workloads = args.workloads.split(",")
     unknown = [w for w in workloads if w not in WORKLOADS]
@@ -173,6 +219,8 @@ def main():
         stop("unknown workloads: %s" % ", ".join(unknown))
     if not os.path.isdir(WWW_DIR):
         stop("no benchmarks in %s: run tools/pgo/fetch-benchmarks" % WWW_DIR)
+    if "browse" in workloads and not os.path.isdir(os.path.join(WWW_DIR, "browse")):
+        stop("no browse pages in %s: run tools/pgo/fetch-benchmarks" % WWW_DIR)
 
     run_name = datetime.now().strftime("%Y%m%d-%H%M%S")
     output = os.path.join(args.output, run_name)

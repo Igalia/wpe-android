@@ -3,12 +3,18 @@
 adds to each a script from tools/pgo/hooks that starts it and posts its score to tools/pgo/train.
 
 Each benchmark is downloaded again only when its revision or its hook changes.
+
+It also makes the pages of the browse workload, build/pgo/www/browse: those of tools/pgo/browse, and the media they
+show, made here (images with Pillow, videos with ffmpeg, a web font from the fonts of the host).
 """
 
 import argparse
 import hashlib
+import json
 import os
+import random
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -16,6 +22,9 @@ import urllib.request
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOOKS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks")
+BROWSE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "browse")
+# Changes when make_browse makes other media.
+BROWSE_MEDIA_VERSION = "1"
 WWW_DIR = os.path.join(ROOT_DIR, "build", "pgo", "www")
 HOOK_FILE = "pgo-hook.js"
 STAMP_FILE = ".pgo-stamp"
@@ -79,11 +88,134 @@ def fetch(name, repository, commit, directory, hook):
         os.rename(extracted, target)
 
 
+def make_images(media, rng):
+    from PIL import Image, ImageDraw, ImageFilter
+
+    def picture(width, height, alpha=False):
+        image = Image.new("RGBA" if alpha else "RGB", (width, height))
+        draw = ImageDraw.Draw(image)
+        for y in range(height):
+            draw.line([(0, y), (width, y)], fill=(rng.randrange(256), 90 + y * 120 // height,
+                                                  200 - y * 150 // height, 120 + y * 135 // height))
+        for _ in range(40):
+            x, y, r = rng.randrange(width), rng.randrange(height), rng.randrange(8, width // 4)
+            draw.ellipse([x - r, y - r, x + r, y + r],
+                         fill=(rng.randrange(256), rng.randrange(256), rng.randrange(256), rng.randrange(80, 256)))
+        draw.text((10, 10), "%dx%d" % (width, height), fill="white")
+        image = image.filter(ImageFilter.GaussianBlur(1))
+        return image if alpha else image.convert("RGB")
+
+    # JPEG (baseline and progressive), PNG with alpha, WebP (lossy, and lossless with alpha), animated GIF, SVG.
+    names = []
+    sizes = [(1600, 1200), (1024, 768), (800, 600), (640, 480), (320, 240)]
+    for i in range(36):
+        width, height = sizes[i % len(sizes)]
+        kind = i % 6
+        extension = ["jpg", "jpg", "png", "webp", "webp", "gif"][kind]
+        name = "image%02d.%s" % (i, extension)
+        path = os.path.join(media, name)
+        if kind in (0, 1):
+            picture(width, height).save(path, quality=70 + i % 25, progressive=kind == 1)
+        elif kind == 2:
+            picture(width, height, alpha=True).save(path)
+        elif kind == 3:
+            picture(width, height).save(path, quality=75)
+        elif kind == 4:
+            picture(width // 2, height // 2, alpha=True).save(path, lossless=True)
+        else:
+            frames = [picture(240, 180).convert("P") for _ in range(6)]
+            frames[0].save(path, save_all=True, append_images=frames[1:], duration=120, loop=0)
+        names.append(name)
+    name = "image-vector.svg"
+    circles = "".join('<circle cx="%d" cy="%d" r="%d" fill="#fff" fill-opacity="0.3"/>'
+                      % (rng.randrange(400), rng.randrange(300), rng.randrange(10, 60)) for _ in range(30))
+    with open(os.path.join(media, name), "w") as f:
+        f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">'
+                '<defs><radialGradient id="r"><stop offset="0" stop-color="#fc6"/><stop offset="1" stop-color="#36c"/>'
+                '</radialGradient></defs><rect width="400" height="300" fill="url(#r)"/>%s'
+                '<text x="200" y="160" font-size="40" text-anchor="middle" fill="#fff">SVG</text></svg>' % circles)
+    names.append(name)
+    with open(os.path.join(media, "images.json"), "w") as f:
+        json.dump(names, f)
+
+
+def make_data(media, rng):
+    first = ["Ada", "José", "Zoë", "Ελένη", "Иван", "محمد", "प्रिया", "さくら", "민준", "Øyvind", "Łukasz", "Siobhán"]
+    last = ["Lovelace", "García", "Müller", "Παπαδοπούλου", "Иванов", "حسن", "शर्मा", "佐藤", "김", "Ødegård"]
+    cities = ["A Coruña", "Αθήνα", "Москва", "القاهرة", "मुंबई", "東京", "서울", "São Paulo", "Kraków", "Reykjavík"]
+    records = [{"id": i, "name": "%s %s" % (rng.choice(first), rng.choice(last)), "city": rng.choice(cities),
+                "amount": round(rng.uniform(1, 1000), 2)} for i in range(3000)]
+    with open(os.path.join(media, "data.json"), "w") as f:
+        json.dump(records, f, ensure_ascii=False)
+
+
+def make_videos(media):
+    if not shutil.which("ffmpeg"):
+        stop("the browse pages need ffmpeg, to make their videos")
+    source = ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=12",
+              "-f", "lavfi", "-i", "sine=frequency=440:duration=12"]
+    for name, codecs in [("video.mp4", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-profile:v", "main",
+                                        "-c:a", "aac", "-movflags", "+faststart"]),
+                         ("video.webm", ["-c:v", "libvpx-vp9", "-b:v", "800k", "-deadline", "realtime",
+                                         "-c:a", "libopus"])]:
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y"] + source + codecs + [os.path.join(media, name)],
+                       check=True)
+
+
+def make_font(media):
+    font = None
+    if shutil.which("fc-match"):
+        font = subprocess.run(["fc-match", "-f", "%{file}", "DejaVu Sans:style=Book"], stdout=subprocess.PIPE,
+                              text=True).stdout.strip()
+    if not font or not font.endswith(".ttf") or not os.path.exists(font):
+        stop("the browse pages need a TrueType font from the host (fc-match DejaVu Sans)")
+    shutil.copyfile(font, os.path.join(media, "webfont.ttf"))
+    try:
+        from fontTools.ttLib import TTFont
+        woff2 = TTFont(font)
+        woff2.flavor = "woff2"
+        woff2.save(os.path.join(media, "webfont.woff2"))
+    except ImportError:
+        print("browse: no fontTools (with brotli) to make a WOFF2 font: the pages use the TrueType one")
+
+
+def make_browse():
+    target = os.path.join(WWW_DIR, "browse")
+    digest = hashlib.sha256(BROWSE_MEDIA_VERSION.encode())
+    for name in sorted(os.listdir(BROWSE_DIR)):
+        with open(os.path.join(BROWSE_DIR, name), "rb") as f:
+            digest.update(name.encode() + f.read())
+    stamp = digest.hexdigest() + "\n"
+    stamp_path = os.path.join(target, STAMP_FILE)
+    if os.path.exists(stamp_path):
+        with open(stamp_path) as f:
+            if f.read() == stamp:
+                print("browse: up to date")
+                return
+    print("browse: making the pages and their media")
+    os.makedirs(WWW_DIR, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=WWW_DIR) as temporary:
+        pages = os.path.join(temporary, "browse")
+        shutil.copytree(BROWSE_DIR, pages)
+        media = os.path.join(pages, "media")
+        os.makedirs(media)
+        rng = random.Random(1)
+        make_images(media, rng)
+        make_data(media, rng)
+        make_videos(media)
+        make_font(media)
+        with open(os.path.join(pages, STAMP_FILE), "w") as f:
+            f.write(stamp)
+        shutil.rmtree(target, ignore_errors=True)
+        os.rename(pages, target)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.parse_args()
     for name, (repository, commit, directory, hook) in BENCHMARKS.items():
         fetch(name, repository, commit, directory, hook)
+    make_browse()
     print(WWW_DIR)
 
 

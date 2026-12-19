@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>List</title>
+<link rel="stylesheet" href="style.css">
+<script src="browse.js"></script>
+<header><strong>List</strong> · a long table built, sorted and filtered by script <span class="spinner"></span></header>
+<table>
+<thead><tr><th>#</th><th>Name</th><th>City</th><th>Amount</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+<script>
+browse.page(async () => {
+    const records = await (await fetch("media/data.json")).json();
+    const tbody = document.getElementById("rows");
+    const amount = new Intl.NumberFormat(undefined, { style: "currency", currency: "EUR" });
+    function render(list) {
+        const fragment = document.createDocumentFragment();
+        for (const record of list) {
+            const row = document.createElement("tr");
+            row.innerHTML = `<td>${record.id}</td><td>${record.name}</td><td>${record.city}</td>` +
+                            `<td>${amount.format(record.amount)}</td>`;
+            fragment.append(row);
+        }
+        tbody.replaceChildren(fragment);
+    }
+    render(records);
+    await browse.scrollThrough(15);
+    const collator = new Intl.Collator();
+    render([...records].sort((a, b) => collator.compare(a.name, b.name)));
+    await browse.sleep(300);
+    render(records.filter(record => record.amount > 500));
+    await browse.scrollThrough(6);
+    render([...records].sort((a, b) => b.amount - a.amount));
+    await browse.scrollThrough(6);
+});
+</script>
