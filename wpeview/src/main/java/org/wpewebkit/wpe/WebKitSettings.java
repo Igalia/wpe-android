@@ -66,6 +66,10 @@ public final class WebKitSettings {
     public boolean getLoginFormAutofillEnabled() { return nativeGetLoginFormAutofillEnabled(mNativePtr); }
     public void setLoginFormAutofillEnabled(boolean flag) { nativeSetLoginFormAutofillEnabled(mNativePtr, flag); }
 
+    /** Whether pages are laid out at the width that their viewport meta tag asks for, scaled to fit the view. */
+    public boolean getMetaViewportEnabled() { return nativeGetMetaViewportEnabled(mNativePtr); }
+    public void setMetaViewportEnabled(boolean flag) { nativeSetMetaViewportEnabled(mNativePtr, flag); }
+
     public boolean getDisableWebSecurity() { return nativeGetDisableWebSecurity(mNativePtr); }
     public void setDisableWebSecurity(boolean disable) { nativeSetDisableWebSecurity(mNativePtr, disable); }
 
@@ -100,6 +104,8 @@ public final class WebKitSettings {
     private native void nativeSetDeveloperExtrasEnabled(long nativePtr, boolean flag);
     private native boolean nativeGetLoginFormAutofillEnabled(long nativePtr);
     private native void nativeSetLoginFormAutofillEnabled(long nativePtr, boolean flag);
+    private native boolean nativeGetMetaViewportEnabled(long nativePtr);
+    private native void nativeSetMetaViewportEnabled(long nativePtr, boolean flag);
     private native boolean nativeGetDisableWebSecurity(long nativePtr);
     private native void nativeSetDisableWebSecurity(long nativePtr, boolean disable);
     private native boolean nativeGetAudiblePlaybackRequiresPageVisibility(long nativePtr);

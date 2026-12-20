@@ -53,6 +53,8 @@ public:
             JNI::NativeMethod<jboolean(jlong)>("nativeGetLoginFormAutofillEnabled", nativeGetLoginFormAutofillEnabled),
             JNI::NativeMethod<void(jlong, jboolean)>(
                 "nativeSetLoginFormAutofillEnabled", nativeSetLoginFormAutofillEnabled),
+            JNI::NativeMethod<jboolean(jlong)>("nativeGetMetaViewportEnabled", nativeGetMetaViewportEnabled),
+            JNI::NativeMethod<void(jlong, jboolean)>("nativeSetMetaViewportEnabled", nativeSetMetaViewportEnabled),
             JNI::NativeMethod<jboolean(jlong)>("nativeGetDisableWebSecurity", nativeGetDisableWebSecurity),
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetDisableWebSecurity", nativeSetDisableWebSecurity),
             JNI::NativeMethod<jboolean(jlong)>(
@@ -137,6 +139,7 @@ private:
     DEFINE_BOOL_SETTER_GETTER(DisableWebSecurity, disable_web_security)
     DEFINE_BOOL_SETTER_GETTER(ZoomTextOnly, zoom_text_only)
     DEFINE_BOOL_SETTER_GETTER(LoginFormAutofillEnabled, enable_login_form_autofill)
+    DEFINE_BOOL_SETTER_GETTER(MetaViewportEnabled, enable_meta_viewport)
     // WebKit's own cameras and microphones, which draw a test picture and sound, for tests on devices without any.
     DEFINE_BOOL_SETTER_GETTER(MockCaptureDevicesEnabled, enable_mock_capture_devices)
 
