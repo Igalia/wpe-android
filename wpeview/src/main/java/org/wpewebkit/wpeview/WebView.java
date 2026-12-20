@@ -667,6 +667,13 @@ public class WebView extends FrameLayout {
         return activity != null && activity.isDestroyed();
     }
 
+    // Whether the activity of the view goes away with its window, as when Android creates it again or it finishes.
+    private boolean isActivityGoingAway() {
+        Activity activity = activityOf(getContext());
+        return activity != null &&
+            (activity.isChangingConfigurations() || activity.isFinishing() || activity.isDestroyed());
+    }
+
     // The size of the view in logical pixels, which its page takes.
     private int[] toplevelSize() {
         int[] size = new int[2];
@@ -754,6 +761,8 @@ public class WebView extends FrameLayout {
             exitedFullscreen = true;
         }
         platformView.setToplevel(null);
+        if (isActivityGoingAway())
+            page.onActivityWindowGone();
     }
 
     // Tells the chrome client that the page left fullscreen as it left the window. Package-private: called by the page
