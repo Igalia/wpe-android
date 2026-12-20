@@ -70,6 +70,7 @@ public class WebSettings {
     private boolean allowUniversalAccessFromFileURLs;
     private boolean allowFileAccessFromFileURLs;
     private boolean developerExtrasEnabled;
+    private boolean useWideViewPort;
     private boolean disableWebSecurity;
     private boolean audiblePlaybackRequiresPageVisibility;
     // Not a WebKit setting: the WebView reads it for the input method.
@@ -146,6 +147,7 @@ public class WebSettings {
         allowUniversalAccessFromFileURLs = settings.getAllowUniversalAccessFromFileURLs();
         allowFileAccessFromFileURLs = settings.getAllowFileAccessFromFileURLs();
         developerExtrasEnabled = settings.getDeveloperExtrasEnabled();
+        useWideViewPort = settings.getMetaViewportEnabled();
         disableWebSecurity = settings.getDisableWebSecurity();
         audiblePlaybackRequiresPageVisibility = settings.getAudiblePlaybackRequiresPageVisibility();
         settings = null;
@@ -200,6 +202,24 @@ public class WebSettings {
             settings.setDeveloperExtrasEnabled(flag);
         else
             developerExtrasEnabled = flag;
+    }
+
+    /**
+     * Whether the WebView honors the viewport meta tag of pages, as Android's WebView does with the same setting
+     * and mobile browsers do: a page that asks for the width of the device ({@code width=device-width}) is laid out
+     * at the width of the view, one that asks for a width in pixels at that width, and one without the tag at the
+     * width of a desktop page, 980 pixels, each scaled to fit the view, or to the initial scale that the tag asks
+     * for. While it is off, the default, every page is laid out at the width of the view, and the tag is ignored.
+     * The WebView does not zoom pages with gestures, so pages scaled down to fit stay at that scale.
+     */
+    public boolean getUseWideViewPort() {
+        return settings != null ? settings.getMetaViewportEnabled() : useWideViewPort;
+    }
+    public void setUseWideViewPort(boolean use) {
+        if (settings != null)
+            settings.setMetaViewportEnabled(use);
+        else
+            useWideViewPort = use;
     }
 
     public boolean getDisableWebSecurity() {
