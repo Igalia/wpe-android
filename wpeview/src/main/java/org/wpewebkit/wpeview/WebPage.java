@@ -1046,6 +1046,8 @@ public final class WebPage {
         cancelScriptDialogs();
         alertToShow = null;
         fileChooser = null;
+        if (colorChooser != null)
+            colorChooser.end();
         // The listener of a search, which may hold a view or an activity, goes with the clients.
         findText = null;
         findListener = null;
@@ -1300,8 +1302,9 @@ public final class WebPage {
             ColorChooserResult result = colorChooser;
             if (result == null || result.requestPtr != requestPtr)
                 return;
+            WebPageChromeClient client = result.client;
             result.end();
-            chromeClient.onHideColorChooser(WebPage.this);
+            client.onHideColorChooser(WebPage.this);
         }
 
         @Override
@@ -1869,7 +1872,7 @@ public final class WebPage {
 
     // Package-private: called from the PageListener inner class (avoids a synthetic accessor).
     boolean showColorChooser(long requestPtr, @ColorInt int color, boolean supportsAlpha) {
-        ColorChooserResult result = new ColorChooserResult(requestPtr, supportsAlpha);
+        ColorChooserResult result = new ColorChooserResult(requestPtr, supportsAlpha, chromeClient);
         colorChooser = result;
         boolean taken = false;
         try {
@@ -1882,21 +1885,44 @@ public final class WebPage {
         return taken;
     }
 
+    // A page that leaves the window of an activity that goes away cancels its color request, as if the user had: the
+    // request belongs to that window. WebKit ends it only once its main loop sees the page out of any window, which it
+    // does not when the page joins the window of a new activity in the same turn, as after a recreation. The request is
+    // cancelled in a later task, so that the chrome client does not hear of it while the view takes the page out, and
+    // is left alone if it ended meanwhile, as when the app answered it. Package private: called by the view.
+    void onActivityWindowGone() {
+        ColorChooserResult result = colorChooser;
+        if (result == null)
+            return;
+        context.getApplicationContext().getMainExecutor().execute(() -> {
+            if (colorChooser != result || destroyed)
+                return;
+            WebPageChromeClient client = result.client;
+            result.cancel();
+            client.onHideColorChooser(this);
+        });
+    }
+
     // Package-private, like the field that keeps the request: read by the PageListener inner class. It is also the
     // callback of the view's chrome client.
     class ColorChooserResult implements WebChromeClient.ColorChooserCallback {
         final long requestPtr;
+        // The chrome client that took the request, which hears that it ended, also if the app set another one since. It
+        // is dropped when the request ends, so that a callback that the app keeps does not hold the client.
+        WebPageChromeClient client;
         private final boolean supportsAlpha;
         // Once ended, by the app or by the page, the request is gone, and its pointer may be used by another one.
         private boolean ended;
 
-        ColorChooserResult(long requestPtr, boolean supportsAlpha) {
+        ColorChooserResult(long requestPtr, boolean supportsAlpha, @NonNull WebPageChromeClient client) {
             this.requestPtr = requestPtr;
+            this.client = client;
             this.supportsAlpha = supportsAlpha;
         }
 
         void end() {
             ended = true;
+            client = null;
             if (colorChooser == this)
                 colorChooser = null;
         }

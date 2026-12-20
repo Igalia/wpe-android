@@ -216,10 +216,11 @@ public class WebChromeClient {
     }
 
     /**
-     * Tells the host that the page ended the color request it is showing, for example because the field went away or
-     * the page was left, or that the page that the view made left it, with {@link WebView#setPage},
-     * {@link WebView#releasePage()} or {@link WebPage#destroy()}. Its callback does nothing any more. Not called for
-     * the request of a view that is destroyed.
+     * Tells the host that the color request it is showing ended, for example because the field went away, the page was
+     * left, the page left the window, as when the activity stops, or the activity went away, as when Android creates it
+     * again, or because the page that the view made left it, with {@link WebView#setPage},
+     * {@link WebView#releasePage()} or {@link WebPage#destroy()}. The field gets no color from a request that ends so.
+     * Its callback does nothing any more. Not called for the request of a view that is destroyed.
      */
     public void onHideColorChooser(@NonNull WebView view) {}
 

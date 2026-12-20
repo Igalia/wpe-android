@@ -25,6 +25,7 @@ import android.graphics.Color;
 import android.os.SystemClock;
 import android.view.ViewGroup;
 
+import androidx.annotation.NonNull;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
 import androidx.lifecycle.Lifecycle;
@@ -32,6 +33,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback;
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
 import androidx.test.runner.lifecycle.Stage;
 
@@ -48,6 +50,7 @@ import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
@@ -103,6 +106,17 @@ public class WebViewSetPageTest {
         List<A> activity = new ArrayList<>();
         scenario.onActivity(activity::add);
         return activity.get(0);
+    }
+
+    private static void addToActivity(Activity activity, WebView view) {
+        activity.addContentView(
+            view, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private static void showInNewView(Activity activity, WebPage page) {
+        WebView view = WebView.createEmpty(activity);
+        addToActivity(activity, view);
+        view.setPage(page);
     }
 
     private static String pageOfColor(int color) {
@@ -261,12 +275,7 @@ public class WebViewSetPageTest {
         assertTrue(onMainGet(page::canGoBack));
         ActivityScenario<WebViewTestActivity> scenario = activityRule.getScenario();
         // The test keeps no reference to the old activity or its views, only a weak one.
-        scenario.onActivity(activity -> {
-            WebView view = WebView.createEmpty(activity);
-            activity.addContentView(view, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                                                                     ViewGroup.LayoutParams.MATCH_PARENT));
-            view.setPage(page);
-        });
+        scenario.onActivity(activity -> showInNewView(activity, page));
         assertEquals("\"visible\"", waitForResult(page, "document.visibilityState", "\"visible\""));
         evaluate(page, "window.kept = 42; document.getElementById('field').value = 'typed'; scrollTo(0, 1234)");
         assertEquals("1234", waitForResult(page, "scrollY", "1234"));
@@ -305,8 +314,7 @@ public class WebViewSetPageTest {
         ActivityScenario<WebViewTestActivity> scenario = activityRule.getScenario();
         scenario.onActivity(activity -> {
             WebView view = new WebView(activity, context);
-            activity.addContentView(view, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                                                                     ViewGroup.LayoutParams.MATCH_PARENT));
+            addToActivity(activity, view);
             view.setPage(page);
         });
         assertEquals("\"visible\"", waitForResult(page, "document.visibilityState", "\"visible\""));
@@ -327,8 +335,7 @@ public class WebViewSetPageTest {
         ActivityScenario<WebViewTestActivity> scenario = activityRule.getScenario();
         scenario.onActivity(activity -> {
             WebView view = new WebView(activity, context);
-            activity.addContentView(view, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                                                                     ViewGroup.LayoutParams.MATCH_PARENT));
+            addToActivity(activity, view);
             view.setPage(page);
             ((ViewGroup)view.getParent()).removeView(view);
         });
@@ -341,6 +348,114 @@ public class WebViewSetPageTest {
         WebView taken = oldView.get();
         if (taken != null)
             assertNull("The view of the ended activity was not destroyed", onMainGet(taken::getPage));
+    }
+
+    // Takes the requests of color fields of a page of the app, and counts them and those that end without an answer.
+    private static final class ColorRequests extends WebPageChromeClient {
+        final AtomicInteger asked = new AtomicInteger();
+        final AtomicInteger ended = new AtomicInteger();
+        final AtomicReference<ColorChooserCallback> callback = new AtomicReference<>();
+
+        @Override
+        public boolean onShowColorChooser(@NonNull WebPage source, @NonNull ColorChooserParams params,
+                                          @NonNull ColorChooserCallback colorCallback) {
+            callback.set(colorCallback);
+            asked.incrementAndGet();
+            return true;
+        }
+
+        @Override
+        public void onHideColorChooser(@NonNull WebPage source) {
+            ended.incrementAndGet();
+        }
+    }
+
+    private static final String COLOR_PAGE = "<!doctype html><input id=color type=color value='#123456'>";
+
+    // Taps the color field of the shown page, and waits until the field has asked for a color that many times in all.
+    private static void openColorField(WebPage page, AtomicInteger asked, int times) throws InterruptedException {
+        assertEquals("\"visible\"", waitForResult(page, "document.visibilityState", "\"visible\""));
+        evaluate(page, "document.getElementById('color').click()");
+        waitFor("The field did not ask for a color", () -> asked.get() == times);
+    }
+
+    // Shows a page of the app with a color field in a view of the activity, and opens the field.
+    private WebPage pageAskingForColor(ColorRequests requests) throws InterruptedException {
+        WebPage page = loadedPage(COLOR_PAGE);
+        onMain(() -> page.setChromeClient(requests));
+        activityRule.getScenario().onActivity(activity -> showInNewView(activity, page));
+        openColorField(page, requests.asked, 1);
+        return page;
+    }
+
+    // The request of the color field ended without an answer, which left the field as it was, and the client that took
+    // it heard of it. The field asks the chrome client of the page again when tapped, and takes the color of the new
+    // request.
+    private static void checkColorRequestEndedAndAsksAgain(WebPage page, ColorRequests took, ColorRequests next)
+        throws InterruptedException {
+        waitFor("The client that took the request did not hear that it ended", () -> took.ended.get() == 1);
+        assertEquals("\"#123456\"", waitForResult(page, "document.getElementById('color').value", "\"#123456\""));
+        openColorField(page, next.asked, next == took ? 2 : 1);
+        onMain(() -> next.callback.get().confirm(Color.BLUE));
+        assertEquals("\"#0000ff\"", waitForResult(page, "document.getElementById('color').value", "\"#0000ff\""));
+        assertEquals(1, took.ended.get());
+        if (next != took)
+            assertEquals("The new client heard of a request it did not take", 0, next.ended.get());
+    }
+
+    /**
+     * A page of the app moves to another view of the activity in one task, so that WebKit never sees it out of a
+     * window: the request of its color field stays, as the page is still in the window of the activity, and its answer
+     * reaches the page.
+     */
+    @Test
+    public void testColorRequestStaysWhenThePageMovesToAnotherViewOfTheActivity() throws Exception {
+        ColorRequests requests = new ColorRequests();
+        WebPage page = pageAskingForColor(requests);
+        activityRule.getScenario().onActivity(activity -> activity.getWebView().setPage(page));
+        assertEquals("\"visible\"", waitForResult(page, "document.visibilityState", "\"visible\""));
+        onMain(() -> requests.callback.get().confirm(Color.BLUE));
+        assertEquals("\"#0000ff\"", waitForResult(page, "document.getElementById('color').value", "\"#0000ff\""));
+        assertEquals(0, requests.ended.get());
+    }
+
+    /**
+     * Android creates the activity again, and the new activity shows the page as it is created: the page cancels the
+     * request of its color field, whether WebKit sees it out of a window before it joins the new one or not.
+     */
+    @Test
+    public void testColorRequestEndsWhenTheActivityIsCreatedAgain() throws Exception {
+        ColorRequests requests = new ColorRequests();
+        checkColorRequestEndsWhenTheActivityIsCreatedAgain(requests, requests);
+    }
+
+    /**
+     * The same, when the new activity sets another chrome client on the page as it is created: the client that took
+     * the request hears that it ended, whether WebKit or the page ends it.
+     */
+    @Test
+    public void testColorRequestEndsForItsClientWhenTheActivityIsCreatedAgain() throws Exception {
+        checkColorRequestEndsWhenTheActivityIsCreatedAgain(new ColorRequests(), new ColorRequests());
+    }
+
+    // Shows the page in a view of the new activity as it is created, with the next chrome client.
+    private void checkColorRequestEndsWhenTheActivityIsCreatedAgain(ColorRequests requests, ColorRequests next)
+        throws InterruptedException {
+        WebPage page = pageAskingForColor(requests);
+        Activity oldActivity = activityOf(activityRule.getScenario());
+        ActivityLifecycleCallback showInNewActivity = (activity, stage) -> {
+            if (stage == Stage.CREATED && activity != oldActivity) {
+                showInNewView(activity, page);
+                page.setChromeClient(next);
+            }
+        };
+        ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(showInNewActivity);
+        try {
+            activityRule.getScenario().recreate();
+        } finally {
+            ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(showInNewActivity);
+        }
+        checkColorRequestEndedAndAsksAgain(page, requests, next);
     }
 
     /**

@@ -156,8 +156,11 @@ public class WebPageChromeClient {
     }
 
     /**
-     * Tells the app that the page ended the color request it is showing. Its callback does nothing any more. Not called
-     * for the request of a page that is destroyed.
+     * Tells the app that the color request it is showing ended, for example because the field went away, the page was
+     * left, the page left the window of its view, as when the activity stops, or the activity of the view went away, as
+     * when Android creates it again. The field gets no color from a request that ends so. Its callback does nothing
+     * any more. The client that took the request hears of it, also if the app set another one on the page since. Not
+     * called for the request of a page that is destroyed.
      */
     public void onHideColorChooser(@NonNull WebPage page) {}
 
