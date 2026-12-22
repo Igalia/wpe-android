@@ -27,10 +27,12 @@ import android.content.ContentValues;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.PersistableBundle;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -213,6 +215,17 @@ public class WebViewClipboardTest {
         return clip;
     }
 
+    // Whether the clip asks Android and other apps not to show or keep it.
+    private static boolean isSensitive(@NonNull ClipData clip) {
+        PersistableBundle extras = clip.getDescription().getExtras();
+        return extras != null && extras.getBoolean("android.content.extra.IS_SENSITIVE");
+    }
+
+    private static @NonNull WebContext newContext(boolean ephemeral) {
+        return WebPageTestHelper.onMainGet(
+            () -> new WebContext(InstrumentationRegistry.getInstrumentation().getTargetContext(), false, ephemeral));
+    }
+
     private interface Paste {
         void run() throws Exception;
     }
@@ -303,6 +316,74 @@ public class WebViewClipboardTest {
 
         assertScriptResult("document.title", "\"copied\"");
         waitForClip("chosen words");
+    }
+
+    /**
+     * A copy in a page of an ephemeral session is marked as sensitive, and one in a page of a session that keeps its
+     * data is not. One view shows the pages in turn, as a browser does with its tabs.
+     */
+    @Test
+    public void onlyACopyInAPrivatePageIsSensitive() throws Exception {
+        WebContext normalContext = newContext(false);
+        WebContext privateContext = newContext(true);
+        try {
+            for (int i = 0; i < 4; i++) {
+                boolean isPrivate = i % 2 == 1;
+                String words = "words of page " + i;
+                WebPageTestHelper.RecordingClient client = new WebPageTestHelper.RecordingClient();
+                WebPage page = WebPageTestHelper.newPage(isPrivate ? privateContext : normalContext, client);
+                WebPageTestHelper.loadHtml(page, client, "<p id='source'>" + words + "</p>");
+                scenario().onActivity(activity -> {
+                    activity.getWebView().setPage(page);
+                    activity.getWebView().requestFocus();
+                });
+                waitForWindowFocus(true);
+
+                copyElement("source");
+                assertEquals(words, isPrivate, isSensitive(waitForClip(words)));
+            }
+        } finally {
+            WebPageTestHelper.onMain(() -> {
+                normalContext.destroy();
+                privateContext.destroy();
+            });
+        }
+    }
+
+    /**
+     * The view of a private page marks the copies of the window only while the user sees it, since an app may keep a
+     * view for each of its tabs in the window and hide all but one.
+     */
+    @Test
+    public void aHiddenPrivatePageMakesNoCopySensitive() throws Exception {
+        WebContext normalContext = newContext(false);
+        WebContext privateContext = newContext(true);
+        AtomicReference<WebView> normalView = new AtomicReference<>();
+        scenario().onActivity(activity -> {
+            activity.getWebView().setPage(new WebPage(privateContext));
+            activity.getWebView().setVisibility(View.GONE);
+            normalView.set(new WebView(activity, normalContext));
+            ((ViewGroup)activity.getWebView().getParent())
+                .addView(normalView.get(), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                                                                         ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        });
+        view = activity -> normalView.get();
+        try {
+            loadPage("<p id='first'>first words</p><p id='second'>second words</p>");
+            copyElement("first");
+            assertFalse(isSensitive(waitForClip("first words")));
+
+            // WebKit does not tell which of two pages that the user sees copied.
+            scenario().onActivity(activity -> activity.getWebView().setVisibility(View.VISIBLE));
+            copyElement("second");
+            assertTrue(isSensitive(waitForClip("second words")));
+        } finally {
+            scenario().onActivity(activity -> {
+                normalView.get().destroy();
+                normalContext.destroy();
+                privateContext.destroy();
+            });
+        }
     }
 
     /** A copy whose markup is too large for a clip still puts its text on Android's clipboard. */

@@ -350,7 +350,8 @@ public class WebContext {
 
     /**
      * Whether the session of this context is ephemeral: it keeps cookies, cache and website data in memory only, and
-     * they end with the context. That of a context in automation mode always is.
+     * they end with the context. That of a context in automation mode always is. What the user copies in a page of an
+     * ephemeral session goes to Android's clipboard marked as sensitive.
      *
      * @throws IllegalStateException if called on a thread other than the main one, or once the context is destroyed.
      */

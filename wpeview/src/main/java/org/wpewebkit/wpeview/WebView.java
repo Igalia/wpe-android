@@ -63,6 +63,7 @@ import androidx.annotation.UiThread;
 
 import org.wpewebkit.R;
 import org.wpewebkit.wpe.ScriptArguments;
+import org.wpewebkit.wpe.WPEClipboard;
 import org.wpewebkit.wpe.WPEDisplay;
 import org.wpewebkit.wpe.WPEEventType;
 import org.wpewebkit.wpe.WPEInputHints;
@@ -197,6 +198,19 @@ public class WebView extends FrameLayout {
     private final Runnable autofillListFocusTimeout = () -> {
         autofillListJustHidden = false;
         updateWindowFocused();
+    };
+    // What the clipboard asks of the view. The clipboard holds it weakly.
+    private final WPEClipboard.Client clipboardClient = new WPEClipboard.Client() {
+        @Override
+        public boolean hasWindowFocus() {
+            return WebView.this.hasWindowFocus();
+        }
+
+        @Override
+        public boolean showsPrivatePage() {
+            // An app may keep the view of a tab in the window, hidden, while it shows the view of another.
+            return isShown() && page != null && !page.isDestroyed() && page.getWebContext().isEphemeralSession();
+        }
     };
     private @Nullable Surface attachedSurface;
     private boolean inToplevel;
@@ -2260,12 +2274,12 @@ public class WebView extends FrameLayout {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        WPERuntime.getInstance().getDisplay().getClipboard().onViewAttached(this);
+        WPERuntime.getInstance().getDisplay().getClipboard().onViewAttached(clipboardClient);
     }
 
     @Override
     protected void onDetachedFromWindow() {
-        WPERuntime.getInstance().getDisplay().getClipboard().onViewDetached(this);
+        WPERuntime.getInstance().getDisplay().getClipboard().onViewDetached(clipboardClient);
         // The SurfaceView child detaches first and normally loses its surface then; a surface still here is let
         // go of the same way, so a later attach with it joins the toplevel again.
         if (attachedSurface != null)

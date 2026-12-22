@@ -121,7 +121,8 @@ Java code lives in `wpeview/src/main/java/org/wpewebkit/wpe/`:
 - `WebKitWebsiteDataManager` wraps a native `WebKitWebsiteDataManager`.
 - `WebKitCookieManager` wraps a native `WebKitCookieManager`.
 - `WebKitSettings` wraps a native `WebKitSettings`.
-- `WPEClipboard` keeps the native `WPEClipboard` of a `WPEDisplay` in step with Android's clipboard.
+- `WPEClipboard` keeps the native `WPEClipboard` of a `WPEDisplay` in step with Android's clipboard, and marks what the
+  user copies in a page of an ephemeral session as sensitive.
 - `WPEDisplay` wraps a native `WPEDisplay`.
 - `WPEInputMethodContext` wraps a native `WPEInputMethodContext` borrowed from a `WPEView`.
 - `WPEScreen` wraps a native `WPEScreen`.
