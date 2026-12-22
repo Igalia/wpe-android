@@ -18,6 +18,7 @@
 
 package org.wpewebkit.wpe;
 
+import android.annotation.SuppressLint;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
@@ -33,7 +34,6 @@ import android.os.CancellationSignal;
 import android.os.PersistableBundle;
 import android.text.Html;
 import android.util.Log;
-import android.view.View;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
@@ -70,6 +70,8 @@ import java.util.concurrent.TimeoutException;
  * at the clip only while the window of a WebView has the focus, and again each time a WebView or its window gains it,
  * or a WebView joins a window. It reads the description of the clip then, which Android does not report to the user.
  * It reads the content only on a paste, when Android tells the user that the app pasted from a clip of another app.</p>
+ * <p>A copy in a private page, one of an ephemeral session, sets a clip marked as sensitive. Android then hides the
+ * content when it shows the clip, and other apps, such as keyboards that remember clips, know not to keep it.</p>
  */
 @UiThread
 public final class WPEClipboard {
@@ -92,6 +94,14 @@ public final class WPEClipboard {
     static final int MAX_IMAGE_BYTES = 32 * 1024 * 1024;
     private static final long IMAGE_TIMEOUT_MILLIS = 2000;
 
+    /** A WebView, which tells the clipboard about its window and its page. */
+    public interface Client {
+        boolean hasWindowFocus();
+
+        /** Whether the user sees a page of an ephemeral session in it. */
+        boolean showsPrivatePage();
+    }
+
     // What WebKit's clipboard holds: nothing, its own copy, or the formats of a clip of another app.
     private enum State { EMPTY, OWN, OTHER }
 
@@ -99,9 +109,9 @@ public final class WPEClipboard {
     private final Context context;
     private final ClipboardManager clipboardManager;
     private final ClipboardManager.OnPrimaryClipChangedListener clipChangedListener = this::update;
-    // The WebViews in a window, whose focus tells whether the app may read the clip. Held weakly, as views that leave
-    // their window take themselves out.
-    private final Set<View> attachedViews = Collections.newSetFromMap(new WeakHashMap<>());
+    // The WebViews in a window, whose focus tells whether the app may read the clip, and whose pages tell whether a
+    // copy is private. Held weakly, as views that leave their window take themselves out.
+    private final Set<Client> attachedClients = Collections.newSetFromMap(new WeakHashMap<>());
     private @Nullable Set<String> ownAuthorities;
 
     private State state = State.EMPTY;
@@ -133,13 +143,13 @@ public final class WPEClipboard {
      * A WebView joined a window. Joining a window that has the focus already brings no change of focus, and another
      * app may have changed the clip while no WebView was in it.
      */
-    public void onViewAttached(@NonNull View view) {
-        attachedViews.add(view);
+    public void onViewAttached(@NonNull Client client) {
+        attachedClients.add(client);
         update();
     }
 
     /** A WebView left its window. */
-    public void onViewDetached(@NonNull View view) { attachedViews.remove(view); }
+    public void onViewDetached(@NonNull Client client) { attachedClients.remove(client); }
 
     /**
      * A WebView or its window gained the focus. Another app may have changed the clip while the window had none, and
@@ -155,8 +165,20 @@ public final class WPEClipboard {
     public void onPasteRequested() { update(); }
 
     private boolean hasWindowFocus() {
-        for (View view : attachedViews) {
-            if (view.hasWindowFocus())
+        for (Client client : attachedClients) {
+            if (client.hasWindowFocus())
+                return true;
+        }
+        return false;
+    }
+
+    // WebKit does not tell which page copied. A page copies when the user does something in it, so it is one that a
+    // view of the focused window shows, or of any window when none has the focus. One private page among these makes
+    // the copy private: a needless mark only hides the clip, while a missing one can leave private text in other apps.
+    private boolean isCopyPrivate() {
+        boolean anyWindow = !hasWindowFocus();
+        for (Client client : attachedClients) {
+            if ((anyWindow || client.hasWindowFocus()) && client.showsPrivatePage())
                 return true;
         }
         return false;
@@ -232,11 +254,15 @@ public final class WPEClipboard {
             clearPrimaryClip();
     }
 
-    // Sets Android's clip to one made from WebKit's copy, and returns whether Android took it.
+    // Sets Android's clip to one made from WebKit's copy, and returns whether Android took it. Android 13 brought the
+    // sensitive mark, but keyboards on older versions may know it too.
+    @SuppressLint("InlinedApi")
     private boolean setOwnClip(@NonNull ClipData clip) {
         String clipId = UUID.randomUUID().toString();
         PersistableBundle extras = new PersistableBundle();
         extras.putString(EXTRA_CLIP_ID, clipId);
+        if (isCopyPrivate())
+            extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
         clip.getDescription().setExtras(extras);
         try {
             clipboardManager.setPrimaryClip(clip);
