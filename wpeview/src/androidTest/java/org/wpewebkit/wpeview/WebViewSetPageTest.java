@@ -442,6 +442,12 @@ public class WebViewSetPageTest {
     private void checkColorRequestEndsWhenTheActivityIsCreatedAgain(ColorRequests requests, ColorRequests next)
         throws InterruptedException {
         WebPage page = pageAskingForColor(requests);
+        createActivityAgainWithPage(page, next);
+        checkColorRequestEndedAndAsksAgain(page, requests, next);
+    }
+
+    // The new activity shows the page in a view as it is created, with that chrome client.
+    private void createActivityAgainWithPage(WebPage page, WebPageChromeClient next) {
         Activity oldActivity = activityOf(activityRule.getScenario());
         ActivityLifecycleCallback showInNewActivity = (activity, stage) -> {
             if (stage == Stage.CREATED && activity != oldActivity) {
@@ -455,7 +461,46 @@ public class WebViewSetPageTest {
         } finally {
             ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(showInNewActivity);
         }
-        checkColorRequestEndedAndAsksAgain(page, requests, next);
+    }
+
+    // Opens the date field of the shown page, and waits until the field has asked for a date that many times in all.
+    private static void openDateField(WebPage page, AtomicInteger asked, int times) throws InterruptedException {
+        assertEquals("\"visible\"", waitForResult(page, "document.visibilityState", "\"visible\""));
+        evaluate(page, "document.getElementById('date').showPicker()");
+        waitFor("The field did not ask for a date", () -> asked.get() == times);
+    }
+
+    /** The request of a date field ends as that of a color field does when Android creates the activity again. */
+    @Test
+    public void testDateRequestEndsWhenTheActivityIsCreatedAgain() throws Exception {
+        AtomicInteger asked = new AtomicInteger();
+        AtomicInteger ended = new AtomicInteger();
+        AtomicReference<WebPageChromeClient.DateTimeChooserCallback> callback = new AtomicReference<>();
+        WebPageChromeClient client = new WebPageChromeClient() {
+            @Override
+            public boolean onShowDateTimeChooser(@NonNull WebPage source, @NonNull DateTimeChooserParams params,
+                                                 @NonNull DateTimeChooserCallback dateTimeCallback) {
+                callback.set(dateTimeCallback);
+                asked.incrementAndGet();
+                return true;
+            }
+
+            @Override
+            public void onHideDateTimeChooser(@NonNull WebPage source) {
+                ended.incrementAndGet();
+            }
+        };
+        WebPage page = loadedPage("<!doctype html><input id=date type=date>");
+        onMain(() -> page.setChromeClient(client));
+        activityRule.getScenario().onActivity(activity -> showInNewView(activity, page));
+        openDateField(page, asked, 1);
+
+        createActivityAgainWithPage(page, client);
+        waitFor("The client did not hear that the request ended", () -> ended.get() == 1);
+        openDateField(page, asked, 2);
+        onMain(() -> callback.get().confirm("2026-12-24"));
+        assertEquals("\"2026-12-24\"", waitForResult(page, "document.getElementById('date').value", "\"2026-12-24\""));
+        assertEquals(1, ended.get());
     }
 
     /**

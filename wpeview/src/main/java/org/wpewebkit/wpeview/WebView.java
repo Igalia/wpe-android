@@ -348,7 +348,8 @@ public class WebView extends FrameLayout {
      * leaves stays as it is, hidden and out of any window, and keeps its last frame for when it is shown again; it
      * shows on screen until the new page draws, for a moment at most. A page the view made itself, with one of its
      * constructors, is destroyed when it leaves: {@link #releasePage()} is the only way to keep it. The view's clients
-     * then hear that its requests for HTTP authentication and color fields are gone, as with {@link #releasePage()}.
+     * then hear that its requests for HTTP authentication and color, date and time fields are gone, as with
+     * {@link #releasePage()}.
      *
      * <p>The new page joins the view's window when the view has its surface, or when it gets it. It takes the size of
      * the view, its focus, its visibility and the screen it is on, and the view paints its window with the background
@@ -420,9 +421,10 @@ public class WebView extends FrameLayout {
      *
      * <p>The page that the view made then stops reporting to the view's clients. Its clients that passed its events to
      * them become clients that do nothing, and its requests that wait for an answer from them are cancelled: JavaScript
-     * dialogs, file and color fields, and HTTP authentication. The view's clients hear of the last two, with
-     * {@link WebChromeClient#onHideColorChooser} and {@link WebViewClient#onHttpAuthRequestCanceled}, as when the page
-     * ends them itself, so that they close what they show for them. Its permission requests are not cancelled, as
+     * dialogs, file, color, date and time fields, and HTTP authentication. The view's clients hear of all but the
+     * first two, with {@link WebChromeClient#onHideColorChooser}, {@link WebChromeClient#onHideDateTimeChooser} and
+     * {@link WebViewClient#onHttpAuthRequestCanceled}, as when the page ends them itself, so that they close what they
+     * show for them. Its permission requests are not cancelled, as
      * WebKit would keep the refusal for the rest of the page: the view's chrome client hears that they are gone, with
      * {@link WebChromeClient#onPermissionRequestCanceled}, and they wait, with those the page makes meanwhile, for the
      * chrome client that the app sets on the page next, which is asked about them. The same goes for its notifications,
@@ -453,10 +455,11 @@ public class WebView extends FrameLayout {
 
     // The view lets go of the page it made: its adapters stop passing events on, also if the app kept them, and they
     // no longer hold the view. Unless the view itself is destroyed, the requests that the page gave to the view's
-    // clients are cancelled first, and the clients hear of those for HTTP authentication and color fields, so that
-    // they close what they show for them. A page that the view hands over gets clients that do nothing for the adapters
-    // it still has. The view is in order while they hear of them: it shows the next page after setPage(), none after
-    // releasePage(), and after WebPage.destroy() it keeps the page it made, out of the view, which is destroyed next.
+    // clients are cancelled first, and the clients hear of those for HTTP authentication and color, date and time
+    // fields, so that they close what they show for them. A page that the view hands over gets clients that do nothing
+    // for the adapters it still has. The view is in order while they hear of them: it shows the next page after
+    // setPage(), none after releasePage(), and after WebPage.destroy() it keeps the page it made, out of the view,
+    // which is destroyed next.
     private void letGoOfOwnPage(@NonNull WebPage ownPage, boolean handOver) {
         ViewClientAdapter oldClientAdapter = clientAdapter;
         ViewChromeClientAdapter oldChromeClientAdapter = chromeClientAdapter;
@@ -1553,6 +1556,20 @@ public class WebView extends FrameLayout {
             WebView target = target();
             if (target != null)
                 target.chromeClient.onHideColorChooser(target);
+        }
+
+        @Override
+        public boolean onShowDateTimeChooser(@NonNull WebPage source, @NonNull DateTimeChooserParams params,
+                                             @NonNull DateTimeChooserCallback callback) {
+            WebView target = target();
+            return target != null && target.chromeClient.onShowDateTimeChooser(target, params, callback);
+        }
+
+        @Override
+        public void onHideDateTimeChooser(@NonNull WebPage source) {
+            WebView target = target();
+            if (target != null)
+                target.chromeClient.onHideDateTimeChooser(target);
         }
 
         // A request the view no longer hears of gets the default answer, as the dialogs get.

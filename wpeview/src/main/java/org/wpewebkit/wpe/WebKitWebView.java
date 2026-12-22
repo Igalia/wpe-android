@@ -79,6 +79,17 @@ public final class WebKitWebView {
     public static final int WEB_PROCESS_EXCEEDED_MEMORY_LIMIT = 1;
     public static final int WEB_PROCESS_TERMINATED_BY_API = 2;
 
+    // Mirrors WebKitDateTimeInputType.
+    public static final int DATE_TIME_INPUT_TYPE_DATE = 0;
+    public static final int DATE_TIME_INPUT_TYPE_DATETIME_LOCAL = 1;
+    public static final int DATE_TIME_INPUT_TYPE_MONTH = 2;
+    public static final int DATE_TIME_INPUT_TYPE_TIME = 3;
+
+    // Mirrors WebKitDateTimePrecision.
+    public static final int DATE_TIME_PRECISION_MINUTE = 0;
+    public static final int DATE_TIME_PRECISION_SECOND = 1;
+    public static final int DATE_TIME_PRECISION_MILLISECOND = 2;
+
     // Mirrors WebKitLoginFormFieldRole.
     public static final int LOGIN_FORM_FIELD_ROLE_USERNAME = 0;
     public static final int LOGIN_FORM_FIELD_ROLE_PASSWORD = 1;
@@ -152,6 +163,8 @@ public final class WebKitWebView {
     private final Set<Long> fileChoosers = new HashSet<>();
     // The color chooser requests taken from WebKit and not ended yet.
     private final Set<Long> colorChoosers = new HashSet<>();
+    // The date and time chooser requests taken from WebKit and not ended yet.
+    private final Set<Long> dateTimeChoosers = new HashSet<>();
 
     public long getNativePtr() { return mNativePtr; }
 
@@ -404,6 +417,8 @@ public final class WebKitWebView {
             fileChooserCancel(requestPtr);
         for (long requestPtr : new ArrayList<>(colorChoosers))
             colorChooserCancel(requestPtr);
+        for (long requestPtr : new ArrayList<>(dateTimeChoosers))
+            dateTimeChooserCancel(requestPtr);
         if (mNativePtr != 0) {
             nativeDestroy(mNativePtr);
             mNativePtr = 0;
@@ -464,6 +479,18 @@ public final class WebKitWebView {
         boolean onRunColorChooser(long requestPtr, @ColorInt int color, boolean supportsAlpha);
         /** The page ended a color chooser request that was taken, for example because the field went away. */
         void onColorChooserFinished(long requestPtr);
+
+        /**
+         * A date or time field of the page asks for a value, on the main thread. Returns whether the request is taken,
+         * to be ended later with {@link #dateTimeChooserSelect} or {@link #dateTimeChooserCancel}; one that is not is
+         * cancelled. The value, the limits and the step base are strings in the format that the field has in HTML. The
+         * value is empty and a limit is null if the field has none.
+         */
+        boolean onRunDateTimeChooser(long requestPtr, int inputType, @NonNull String value, @Nullable String minimum,
+                                     @Nullable String maximum, double step, @NonNull String stepBase, int precision,
+                                     boolean required);
+        /** The page ended a date and time chooser request that was taken, for example because the field went away. */
+        void onDateTimeChooserFinished(long requestPtr);
 
         // The scheme is the one of the address that is loaded, also when a proxy asks.
         void onHttpAuthRequest(long requestId, @NonNull String host, int port, @NonNull String scheme,
@@ -747,6 +774,48 @@ public final class WebKitWebView {
     }
 
     @Keep
+    private void onRunDateTimeChooser(long requestPtr, int inputType, @NonNull String value, @Nullable String minimum,
+                                      @Nullable String maximum, double step, @NonNull String stepBase, int precision,
+                                      boolean required) {
+        dateTimeChoosers.add(requestPtr);
+        boolean taken = false;
+        try {
+            Listener currentListener = listener;
+            taken = currentListener != null &&
+                    currentListener.onRunDateTimeChooser(requestPtr, inputType, value, minimum, maximum, step, stepBase,
+                                                         precision, required);
+        } finally {
+            if (!taken)
+                dateTimeChooserCancel(requestPtr);
+        }
+    }
+
+    // Also called while the app ends the request itself, which then is no longer in the set.
+    @Keep
+    private void onDateTimeChooserFinished(long requestPtr) {
+        if (!dateTimeChoosers.remove(requestPtr))
+            return;
+        Listener currentListener = listener;
+        if (currentListener != null)
+            currentListener.onDateTimeChooserFinished(requestPtr);
+    }
+
+    /**
+     * Ends a date and time chooser request, if it is not ended yet, with a value for its field, or an empty string to
+     * clear it. A value that is not in the format of the field leaves the field as it was.
+     */
+    public void dateTimeChooserSelect(long requestPtr, @NonNull String value) {
+        if (dateTimeChoosers.remove(requestPtr))
+            nativeDateTimeChooserSelect(requestPtr, value);
+    }
+
+    /** Ends a date and time chooser request with the value its field had, if it is not ended yet. */
+    public void dateTimeChooserCancel(long requestPtr) {
+        if (dateTimeChoosers.remove(requestPtr))
+            nativeDateTimeChooserCancel(requestPtr);
+    }
+
+    @Keep
     private void onAuthenticate(long requestId, String host, int port, String scheme, String realm, boolean isProxy,
                                 boolean isRetry) {
         Listener currentListener = listener;
@@ -1004,6 +1073,8 @@ public final class WebKitWebView {
     private native void nativeColorChooserSetColor(long requestPtr, float red, float green, float blue, float alpha);
     private native void nativeColorChooserFinish(long requestPtr);
     private native void nativeColorChooserCancel(long requestPtr);
+    private native void nativeDateTimeChooserSelect(long requestPtr, String value);
+    private native void nativeDateTimeChooserCancel(long requestPtr);
     private native void nativeAuthenticate(long nativePtr, long requestId, String username, String password);
     private native void nativeAuthenticationCancel(long nativePtr, long requestId);
     private native void nativeSetIsMuted(long nativePtr, boolean muted);

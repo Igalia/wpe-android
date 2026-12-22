@@ -187,6 +187,9 @@ public final class WebPage {
     // The request of the color field that the page has open, if any. WebKit has one at most.
     @Nullable
     ColorChooserResult colorChooser;
+    // The request of the date or time field that the page has open, if any. WebKit has one at most.
+    @Nullable
+    DateTimeChooserResult dateTimeChooser;
     // The request of a file field that the chrome client took and has not answered, if any.
     @Nullable
     FileChooserResult fileChooser;
@@ -1069,11 +1072,12 @@ public final class WebPage {
     }
 
     // Cancels the requests that wait for an answer from the clients, when they stop hearing of the page: those of the
-    // client, for HTTP authentication, and those of the chrome client, JavaScript dialogs and file and color fields.
-    // The clients hear that the requests of HTTP authentication and of a color field are gone, as when the page ends
-    // them, so that they close what they show for them. Downloads are the app's once they started, and go on. The
-    // clients and the requests are taken first: as a client hears of one, it may answer the others, set other clients,
-    // or destroy the page, which drops its requests without a word, and the clients still hear of those.
+    // client, for HTTP authentication, and those of the chrome client, JavaScript dialogs and file, color, date and
+    // time fields. The clients hear that the requests of HTTP authentication and of a color, date or time field are
+    // gone, as when the page ends them, so that they close what they show for them. Downloads are the app's once they
+    // started, and go on. The clients and the requests are taken first: as a client hears of one, it may answer the
+    // others, set other clients, or destroy the page, which drops its requests without a word, and the clients still
+    // hear of those.
     //
     // Permission requests are not cancelled, since WebKit would keep a refusal for the rest of the document: the chrome
     // client hears that they are gone, and each waits, as a new request, for the next chrome client the app sets. So
@@ -1093,10 +1097,7 @@ public final class WebPage {
             cancelScriptDialogs();
             if (fileChooser != null)
                 fileChooser.onResult(null);
-            if (colorChooser != null) {
-                colorChooser.cancel();
-                requestsChromeClient.onHideColorChooser(this);
-            }
+            cancelChoosers(colorChooser, dateTimeChooser);
             for (int i = 0; i < permissionRequests.size(); i++) {
                 PermissionRequest request = permissionRequests.get(i);
                 if (request.waitsForClient)
@@ -1133,8 +1134,8 @@ public final class WebPage {
     /**
      * Destroys the page, after taking it out of the view that shows it. Its JavaScript dialogs and other requests that
      * wait for an answer are cancelled, and its clients do not hear of them. The clients of a WebView that made the
-     * page, and goes on, do hear of those for HTTP authentication, color fields and permissions, and that its
-     * notifications close, as when the view lets go of the page otherwise. Does nothing if the page is already
+     * page, and goes on, do hear of those for HTTP authentication, color, date and time fields and permissions, and
+     * that its notifications close, as when the view lets go of the page otherwise. Does nothing if the page is already
      * destroyed. The app may destroy the page in any callback of its clients.
      */
     public void destroy() {
@@ -1156,12 +1157,14 @@ public final class WebPage {
         fileChooser = null;
         if (colorChooser != null)
             colorChooser.end();
+        if (dateTimeChooser != null)
+            dateTimeChooser.end();
         // The listener of a search, which may hold a view or an activity, goes with the clients.
         findText = null;
         findListener = null;
         mutedWhenDestroyed = webKitWebView.isMuted();
         destroyed = true;
-        // This also cancels the requests of file and color fields, and denies the permission requests.
+        // This also cancels the requests of file, color, date and time fields, and denies the permission requests.
         webKitWebView.destroy();
         httpAuthRequests.clear();
         for (PermissionRequest request : permissionRequests)
@@ -1410,12 +1413,23 @@ public final class WebPage {
 
         @Override
         public void onColorChooserFinished(long requestPtr) {
-            ColorChooserResult result = colorChooser;
-            if (result == null || result.requestPtr != requestPtr)
-                return;
-            WebPageChromeClient client = result.client;
-            result.end();
-            client.onHideColorChooser(WebPage.this);
+            if (colorChooser != null && colorChooser.requestPtr == requestPtr)
+                colorChooser.endAndTellClient();
+        }
+
+        @Override
+        public boolean onRunDateTimeChooser(long requestPtr, int inputType, @NonNull String value,
+                                            @Nullable String minimum, @Nullable String maximum, double step,
+                                            @NonNull String stepBase, int precision, boolean required) {
+            return showDateTimeChooser(
+                requestPtr, new WebPageChromeClient.DateTimeChooserParams(inputType, value, minimum, maximum, step,
+                                                                          stepBase, precision, required));
+        }
+
+        @Override
+        public void onDateTimeChooserFinished(long requestPtr) {
+            if (dateTimeChooser != null && dateTimeChooser.requestPtr == requestPtr)
+                dateTimeChooser.endAndTellClient();
         }
 
         @Override
@@ -2053,44 +2067,99 @@ public final class WebPage {
         return taken;
     }
 
-    // A page that leaves the window of an activity that goes away cancels its color request, as if the user had: the
-    // request belongs to that window. WebKit ends it only once its main loop sees the page out of any window, which it
-    // does not when the page joins the window of a new activity in the same turn, as after a recreation. The request is
-    // cancelled in a later task, so that the chrome client does not hear of it while the view takes the page out, and
-    // is left alone if it ended meanwhile, as when the app answered it. Package private: called by the view.
-    void onActivityWindowGone() {
-        ColorChooserResult result = colorChooser;
-        if (result == null)
-            return;
-        context.getApplicationContext().getMainExecutor().execute(() -> {
-            if (colorChooser != result || destroyed)
-                return;
-            WebPageChromeClient client = result.client;
-            result.cancel();
-            client.onHideColorChooser(this);
-        });
+    // Package private: called from the PageListener inner class (avoids a synthetic accessor).
+    boolean showDateTimeChooser(long requestPtr, @NonNull WebPageChromeClient.DateTimeChooserParams params) {
+        DateTimeChooserResult result = new DateTimeChooserResult(requestPtr, chromeClient);
+        dateTimeChooser = result;
+        boolean taken = false;
+        try {
+            taken = chromeClient.onShowDateTimeChooser(this, params, result);
+        } finally {
+            if (!taken)
+                result.end();
+        }
+        return taken;
     }
 
-    // Package-private, like the field that keeps the request: read by the PageListener inner class. It is also the
-    // callback of the view's chrome client.
-    class ColorChooserResult implements WebChromeClient.ColorChooserCallback {
+    // A page that leaves the window of an activity that goes away cancels the requests of its color, date and time
+    // fields, as if the user had: they belong to that window. Package private: called by the view.
+    //
+    // WebKit ends a request only once its main loop sees the page out of any window, which it does not when the page
+    // joins the window of a new activity in the same turn, as after a recreation. The requests are cancelled in a later
+    // task, so that the chrome client does not hear of it while the view takes the page out, and are left alone if they
+    // ended meanwhile, as when the app answered them.
+    void onActivityWindowGone() {
+        ChooserResult color = colorChooser;
+        ChooserResult dateTime = dateTimeChooser;
+        if (color != null || dateTime != null)
+            context.getApplicationContext().getMainExecutor().execute(() -> cancelChoosers(color, dateTime));
+    }
+
+    // Cancels the requests that are open, for a reason that their clients do not know of. The clients hear of it once
+    // all are cancelled, since a client may destroy the page as it hears of one.
+    private void cancelChoosers(ChooserResult... results) {
+        ArrayList<Runnable> tellClients = new ArrayList<>();
+        for (ChooserResult result : results) {
+            if (result == null || result.ended)
+                continue;
+            WebPageChromeClient client = result.client;
+            result.cancel();
+            tellClients.add(() -> result.tellClient(client));
+        }
+        for (Runnable tellClient : tellClients)
+            tellClient.run();
+    }
+
+    // The request of a field that the chrome client shows a chooser for. Package private, like the fields that keep the
+    // requests: read by the PageListener inner class.
+    abstract class ChooserResult {
         final long requestPtr;
         // The chrome client that took the request, which hears that it ended, also if the app set another one since. It
         // is dropped when the request ends, so that a callback that the app keeps does not hold the client.
         WebPageChromeClient client;
-        private final boolean supportsAlpha;
         // Once ended, by the app or by the page, the request is gone, and its pointer may be used by another one.
-        private boolean ended;
+        boolean ended;
 
-        ColorChooserResult(long requestPtr, boolean supportsAlpha, @NonNull WebPageChromeClient client) {
+        ChooserResult(long requestPtr, @NonNull WebPageChromeClient client) {
             this.requestPtr = requestPtr;
             this.client = client;
-            this.supportsAlpha = supportsAlpha;
         }
 
         void end() {
             ended = true;
             client = null;
+        }
+
+        // The page ended the request.
+        void endAndTellClient() {
+            WebPageChromeClient tookRequest = client;
+            end();
+            tellClient(tookRequest);
+        }
+
+        public void cancel() {
+            if (runOnMainThread(this::cancel) || ended || destroyed)
+                return;
+            end();
+            cancelRequest();
+        }
+
+        abstract void cancelRequest();
+        abstract void tellClient(@NonNull WebPageChromeClient tookRequest);
+    }
+
+    // It is also the callback of the view's chrome client.
+    class ColorChooserResult extends ChooserResult implements WebChromeClient.ColorChooserCallback {
+        private final boolean supportsAlpha;
+
+        ColorChooserResult(long requestPtr, boolean supportsAlpha, @NonNull WebPageChromeClient client) {
+            super(requestPtr, client);
+            this.supportsAlpha = supportsAlpha;
+        }
+
+        @Override
+        void end() {
+            super.end();
             if (colorChooser == this)
                 colorChooser = null;
         }
@@ -2108,11 +2177,44 @@ public final class WebPage {
         }
 
         @Override
-        public void cancel() {
-            if (runOnMainThread(this::cancel) || ended || destroyed)
+        void cancelRequest() {
+            webKitWebView.colorChooserCancel(requestPtr);
+        }
+
+        @Override
+        void tellClient(@NonNull WebPageChromeClient tookRequest) {
+            tookRequest.onHideColorChooser(WebPage.this);
+        }
+    }
+
+    class DateTimeChooserResult extends ChooserResult implements WebPageChromeClient.DateTimeChooserCallback {
+        DateTimeChooserResult(long requestPtr, @NonNull WebPageChromeClient client) { super(requestPtr, client); }
+
+        @Override
+        void end() {
+            super.end();
+            if (dateTimeChooser == this)
+                dateTimeChooser = null;
+        }
+
+        @Override
+        public void confirm(@NonNull String value) {
+            // An empty value clears the field, which a missing one must not do.
+            Objects.requireNonNull(value, "value");
+            if (runOnMainThread(() -> confirm(value)) || ended || destroyed)
                 return;
             end();
-            webKitWebView.colorChooserCancel(requestPtr);
+            webKitWebView.dateTimeChooserSelect(requestPtr, value);
+        }
+
+        @Override
+        void cancelRequest() {
+            webKitWebView.dateTimeChooserCancel(requestPtr);
+        }
+
+        @Override
+        void tellClient(@NonNull WebPageChromeClient tookRequest) {
+            tookRequest.onHideDateTimeChooser(WebPage.this);
         }
     }
 

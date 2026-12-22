@@ -24,14 +24,17 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.UiThread;
 
+import org.wpewebkit.wpe.WebKitWebView;
+
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 
 /**
  * Receives what a {@link WebPage} asks of the app and its user: new windows and closing its own, its title and
- * progress, its JavaScript dialogs, its file and color fields, its sound and its permission requests. Set with
- * {@link WebPage#setChromeClient}. The page may have no view, so each method gets the page, not a {@link WebView}. Each
- * one works as the {@link WebChromeClient} method of the same name, which a view gets for the page it made itself.
+ * progress, its JavaScript dialogs, its file, color, date and time fields, its sound and its permission requests. Set
+ * with {@link WebPage#setChromeClient}. The page may have no view, so each method gets the page, not a
+ * {@link WebView}. Each one works as the {@link WebChromeClient} method of the same name, which a view gets for the
+ * page it made itself.
  *
  * <p>A JavaScript dialog goes to the app first. If the app does not take it, the view that shows the page shows its
  * built-in dialog, while the view is in a window: the dialog of a stopped activity, as under another app or a file
@@ -171,6 +174,23 @@ public class WebPageChromeClient {
      * called for the request of a page that is destroyed.
      */
     public void onHideColorChooser(@NonNull WebPage page) {}
+
+    /**
+     * Asks the app to choose a value for a date or time field of the page, as
+     * {@link WebChromeClient#onShowDateTimeChooser}. Return {@code false}, the default, to cancel the request, which
+     * leaves the field as it was.
+     */
+    public boolean onShowDateTimeChooser(@NonNull WebPage page, @NonNull DateTimeChooserParams params,
+                                         @NonNull DateTimeChooserCallback callback) {
+        return false;
+    }
+
+    /**
+     * Tells the app that the date or time request it is showing ended, for the reasons that end a color request, or
+     * because the field lost the focus: see {@link #onHideColorChooser}. The field gets no value from a request that
+     * ends so. Its callback does nothing any more.
+     */
+    public void onHideDateTimeChooser(@NonNull WebPage page) {}
 
     /**
      * Asks the app whether the page may use something that needs the user's consent, such as the location of the
@@ -330,5 +350,105 @@ public class WebPageChromeClient {
 
         /** Whether the field takes a color with an alpha, for its alpha attribute. If not, its colors are opaque. */
         public boolean supportsAlpha() { return supportsAlpha; }
+    }
+
+    /**
+     * Answers the request of a date or time field, given to {@link #onShowDateTimeChooser} or
+     * {@link WebChromeClient#onShowDateTimeChooser}, once, from any thread.
+     */
+    public interface DateTimeChooserCallback {
+        /**
+         * Ends with a value in the format of {@link DateTimeChooserParams#getType()}, or an empty string to clear the
+         * field. The page gets it with an input and a change event if it is a new one. A value in another format leaves
+         * the field as it was. The limits and the step of the field are not checked: as when the user types the value,
+         * the page can tell that it is not allowed.
+         */
+        void confirm(@NonNull String value);
+
+        /** Ends with the value the field had, as if it had not asked. */
+        void cancel();
+    }
+
+    /**
+     * What a date or time field of the page asks for, given to {@link #onShowDateTimeChooser} or
+     * {@link WebChromeClient#onShowDateTimeChooser}. Its values are strings in the format that the field has in HTML,
+     * which depends on its type.
+     */
+    public static final class DateTimeChooserParams {
+        /** A date, such as {@code 2026-12-22}. */
+        public static final int TYPE_DATE = WebKitWebView.DATE_TIME_INPUT_TYPE_DATE;
+        /** A date and time without a time zone, such as {@code 2026-12-22T14:30}. */
+        public static final int TYPE_DATETIME_LOCAL = WebKitWebView.DATE_TIME_INPUT_TYPE_DATETIME_LOCAL;
+        /** A month of a year, such as {@code 2026-12}. */
+        public static final int TYPE_MONTH = WebKitWebView.DATE_TIME_INPUT_TYPE_MONTH;
+        /** A time of the day, such as {@code 14:30}. */
+        public static final int TYPE_TIME = WebKitWebView.DATE_TIME_INPUT_TYPE_TIME;
+
+        @Retention(RetentionPolicy.SOURCE)
+        @IntDef({TYPE_DATE, TYPE_DATETIME_LOCAL, TYPE_MONTH, TYPE_TIME})
+        public @interface Type {}
+
+        /** The field shows hours and minutes. */
+        public static final int PRECISION_MINUTE = WebKitWebView.DATE_TIME_PRECISION_MINUTE;
+        /** The field shows seconds too. */
+        public static final int PRECISION_SECOND = WebKitWebView.DATE_TIME_PRECISION_SECOND;
+        /** The field shows seconds and milliseconds too. */
+        public static final int PRECISION_MILLISECOND = WebKitWebView.DATE_TIME_PRECISION_MILLISECOND;
+
+        @Retention(RetentionPolicy.SOURCE)
+        @IntDef({PRECISION_MINUTE, PRECISION_SECOND, PRECISION_MILLISECOND})
+        public @interface Precision {}
+
+        private final @Type int type;
+        private final @NonNull String value;
+        private final @Nullable String minimum;
+        private final @Nullable String maximum;
+        private final double step;
+        private final @NonNull String stepBase;
+        private final @Precision int precision;
+        private final boolean required;
+
+        DateTimeChooserParams(@Type int type, @NonNull String value, @Nullable String minimum, @Nullable String maximum,
+                              double step, @NonNull String stepBase, @Precision int precision, boolean required) {
+            this.type = type;
+            this.value = value;
+            this.minimum = minimum;
+            this.maximum = maximum;
+            this.step = step;
+            this.stepBase = stepBase;
+            this.precision = precision;
+            this.required = required;
+        }
+
+        /** What the field takes, which tells the format of the values. */
+        public @Type int getType() { return type; }
+
+        /** The value of the field when it asked, or an empty string if it had none. */
+        public @NonNull String getValue() { return value; }
+
+        /**
+         * The first value that the field allows, or null if it has no such limit. The minimum of a time can be later
+         * than its maximum: the field then allows the times from the minimum, over midnight, to the maximum.
+         */
+        public @Nullable String getMinimum() { return minimum; }
+
+        /** The last value that the field allows, or null if it has no such limit. See {@link #getMinimum()}. */
+        public @Nullable String getMaximum() { return maximum; }
+
+        /**
+         * The distance between the values that the field allows, counted from {@link #getStepBase()}: in days for a
+         * date, months for a month, and seconds for a time or a date and time. A field that allows any value has the
+         * smallest step of its type.
+         */
+        public double getStep() { return step; }
+
+        /** The value from which the steps are counted. */
+        public @NonNull String getStepBase() { return stepBase; }
+
+        /** The parts of the time that the field shows. Always minutes for a field without a time. */
+        public @Precision int getPrecision() { return precision; }
+
+        /** Whether the form of the field needs a value, so that there is no use in offering to clear it. */
+        public boolean isRequired() { return required; }
     }
 }
