@@ -419,16 +419,24 @@ the user typed. A built-in dialog that is open when its page stops being shown,
 as when its view leaves the window or the page leaves the view, closes the same
 way.
 
-A color request belongs to the window of the activity that showed the page. A
+Color, date and time fields ask the chrome client for a value, with
+`onShowColorChooser()` and `onShowDateTimeChooser()`, and WPEView has no dialog
+of its own for them. The values and limits of a date or time field are strings
+in the format of HTML, so that no layer counts days or time zones. `WebPage`
+keeps the open request of each kind in a `ChooserResult`, which ends once: when
+the app answers, or when the page ends it, as when the field goes away.
+
+Such a request belongs to the window of the activity that showed the page. A
 page that leaves the window of an activity that goes away, as when Android
-creates the activity again or it finishes, cancels its color request, as if the
+creates the activity again or it finishes, cancels its requests, as if the
 user had, so the field keeps its value and asks again when tapped: the chrome
-client that took the request hears of it with `onHideColorChooser()` in a later
-task of the main thread. WebKit ends the request too when it sees the page leave
-its window, as when the activity stops, but a page that joins another window in
-the same iteration of the main loop, as when the view of a recreated activity
-takes it, never left its window for WebKit. A page that moves in one task to
-another view of the same activity keeps its request.
+client that took the request hears of it with `onHideColorChooser()` or
+`onHideDateTimeChooser()` in a later task of the main thread. WebKit ends the
+request too when it sees the page leave its window, as when the activity stops,
+but a page that joins another window in the same iteration of the main loop, as
+when the view of a recreated activity takes it, never left its window for
+WebKit. A page that moves in one task to another view of the same activity
+keeps its request.
 
 A page opens a window when its chrome client calls `createPage()` on the
 request that `onCreateWindow()` gets, and gives the new page its clients there,

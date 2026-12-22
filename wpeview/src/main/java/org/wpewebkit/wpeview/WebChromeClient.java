@@ -234,6 +234,26 @@ public class WebChromeClient {
     public void onHideColorChooser(@NonNull WebView view) {}
 
     /**
+     * Asks the host to choose a value for a date or time field of the page, as when the user taps one. Return
+     * {@code true} to take over, and end with {@link WebPageChromeClient.DateTimeChooserCallback#confirm} or
+     * {@link WebPageChromeClient.DateTimeChooserCallback#cancel}. The page may end it first, with
+     * {@link #onHideDateTimeChooser}. Return {@code false}, the default, to cancel the request, which leaves the field
+     * as it was. The user can still type into it.
+     */
+    public boolean onShowDateTimeChooser(@NonNull WebView view,
+                                         @NonNull WebPageChromeClient.DateTimeChooserParams params,
+                                         @NonNull WebPageChromeClient.DateTimeChooserCallback callback) {
+        return false;
+    }
+
+    /**
+     * Tells the host that the date or time request it is showing ended, for the reasons that end a color request, or
+     * because the field lost the focus: see {@link #onHideColorChooser}. The field gets no value from a request that
+     * ends so. Its callback does nothing any more. Not called for the request of a view that is destroyed.
+     */
+    public void onHideDateTimeChooser(@NonNull WebView view) {}
+
+    /**
      * Asks the host whether the page in {@code view} may use something that needs the user's consent, such as the
      * location of the device, as android.webkit.WebChromeClient does: call {@link WPEPermissionRequest#grant()} or
      * {@link WPEPermissionRequest#deny()}, now or later. The default denies it, as does a client that throws. Unlike

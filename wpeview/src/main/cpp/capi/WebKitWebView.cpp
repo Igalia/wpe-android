@@ -367,6 +367,10 @@ public:
         , m_onRunFileChooser(getMethod<void(jlong, jstringArray, jboolean)>("onRunFileChooser"))
         , m_onRunColorChooser(getMethod<void(jlong, jint, jboolean)>("onRunColorChooser"))
         , m_onColorChooserFinished(getMethod<void(jlong)>("onColorChooserFinished"))
+        , m_onRunDateTimeChooser(
+              getMethod<void(jlong, jint, jstring, jstring, jstring, jdouble, jstring, jint, jboolean)>(
+                  "onRunDateTimeChooser"))
+        , m_onDateTimeChooserFinished(getMethod<void(jlong)>("onDateTimeChooserFinished"))
         , m_onAuthenticate(
               getMethod<void(jlong, jstring, jint, jstring, jstring, jboolean, jboolean)>("onAuthenticate"))
         , m_onAuthenticationCancelled(getMethod<void(jlong)>("onAuthenticationCancelled"))
@@ -421,6 +425,8 @@ public:
                 "nativeColorChooserSetColor", nativeColorChooserSetColor),
             JNI::NativeMethod<void(jlong)>("nativeColorChooserFinish", nativeColorChooserFinish),
             JNI::NativeMethod<void(jlong)>("nativeColorChooserCancel", nativeColorChooserCancel),
+            JNI::NativeMethod<void(jlong, jstring)>("nativeDateTimeChooserSelect", nativeDateTimeChooserSelect),
+            JNI::NativeMethod<void(jlong)>("nativeDateTimeChooserCancel", nativeDateTimeChooserCancel),
             JNI::NativeMethod<void(jlong, jlong, jstring, jstring)>("nativeAuthenticate", nativeAuthenticate),
             JNI::NativeMethod<void(jlong, jlong)>("nativeAuthenticationCancel", nativeAuthenticationCancel),
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetIsMuted", nativeSetIsMuted),
@@ -459,6 +465,9 @@ public:
     const JNI::Method<void(jlong, jstringArray, jboolean)> m_onRunFileChooser;
     const JNI::Method<void(jlong, jint, jboolean)> m_onRunColorChooser;
     const JNI::Method<void(jlong)> m_onColorChooserFinished;
+    const JNI::Method<void(jlong, jint, jstring, jstring, jstring, jdouble, jstring, jint, jboolean)>
+        m_onRunDateTimeChooser;
+    const JNI::Method<void(jlong)> m_onDateTimeChooserFinished;
     const JNI::Method<void(jlong, jstring, jint, jstring, jstring, jboolean, jboolean)> m_onAuthenticate;
     const JNI::Method<void(jlong)> m_onAuthenticationCancelled;
     const JNI::Method<void(jboolean)> m_onIsPlayingAudioChanged;
@@ -510,6 +519,9 @@ private:
     static gboolean onRunFileChooser(WebKitWebView*, WebKitFileChooserRequest* request, WebKitWebViewBridge* bridge);
     static gboolean onRunColorChooser(WebKitWebView*, WebKitColorChooserRequest* request, WebKitWebViewBridge* bridge);
     static void onColorChooserFinished(WebKitColorChooserRequest* request, WebKitWebViewBridge* bridge);
+    static gboolean onRunDateTimeChooser(
+        WebKitWebView*, WebKitDateTimeChooserRequest* request, WebKitWebViewBridge* bridge);
+    static void onDateTimeChooserFinished(WebKitDateTimeChooserRequest* request, WebKitWebViewBridge* bridge);
     static gboolean onAuthenticate(WebKitWebView*, WebKitAuthenticationRequest* request, WebKitWebViewBridge* bridge);
     static void onAuthenticationCancelled(WebKitAuthenticationRequest* request, WebKitWebViewBridge* bridge);
     static void answerAuthentication(WebKitWebViewBridge* bridge, jlong requestId, WebKitCredential* credential);
@@ -585,6 +597,8 @@ private:
         JNIEnv*, jobject, jlong requestPtr, jfloat red, jfloat green, jfloat blue, jfloat alpha);
     static void nativeColorChooserFinish(JNIEnv*, jobject, jlong requestPtr);
     static void nativeColorChooserCancel(JNIEnv*, jobject, jlong requestPtr);
+    static void nativeDateTimeChooserSelect(JNIEnv*, jobject, jlong requestPtr, jstring value);
+    static void nativeDateTimeChooserCancel(JNIEnv*, jobject, jlong requestPtr);
     static void nativeAuthenticate(
         JNIEnv*, jobject, jlong nativePtr, jlong requestId, jstring username, jstring password);
     static void nativeAuthenticationCancel(JNIEnv*, jobject, jlong nativePtr, jlong requestId);
@@ -1806,6 +1820,40 @@ void JNIWebKitWebViewCache::onColorChooserFinished(WebKitColorChooserRequest* re
     g_object_unref(request);
 }
 
+// A date or time field of the page asks for a value, as a color field asks for a color. Java ends the request with
+// nativeDateTimeChooserSelect or nativeDateTimeChooserCancel.
+gboolean JNIWebKitWebViewCache::onRunDateTimeChooser(
+    WebKitWebView*, WebKitDateTimeChooserRequest* request, WebKitWebViewBridge* bridge)
+{
+    g_object_ref(request);
+    g_signal_connect(request, "finished", G_CALLBACK(onDateTimeChooserFinished), bridge);
+    if (!getJNIWebKitWebViewCache().m_onRunDateTimeChooser.invoke(bridge->m_javaRef.get(),
+            reinterpret_cast<jlong>(request),
+            static_cast<jint>(webkit_date_time_chooser_request_get_input_type(request)),
+            static_cast<jstring>(JNI::String(webkit_date_time_chooser_request_get_value(request))),
+            static_cast<jstring>(JNI::String(webkit_date_time_chooser_request_get_minimum(request))),
+            static_cast<jstring>(JNI::String(webkit_date_time_chooser_request_get_maximum(request))),
+            static_cast<jdouble>(webkit_date_time_chooser_request_get_step(request)),
+            static_cast<jstring>(JNI::String(webkit_date_time_chooser_request_get_step_base(request))),
+            static_cast<jint>(webkit_date_time_chooser_request_get_precision(request)),
+            static_cast<jboolean>(webkit_date_time_chooser_request_get_required(request)))) {
+        Logging::logError("cannot deliver WebKitWebView onRunDateTimeChooser callback");
+        // Nothing else would end it. Once ended, it cannot be ended again.
+        webkit_date_time_chooser_request_cancel(request);
+    }
+    return TRUE;
+}
+
+void JNIWebKitWebViewCache::onDateTimeChooserFinished(
+    WebKitDateTimeChooserRequest* request, WebKitWebViewBridge* bridge)
+{
+    g_signal_handlers_disconnect_by_func(request, reinterpret_cast<gpointer>(onDateTimeChooserFinished), bridge);
+    if (!getJNIWebKitWebViewCache().m_onDateTimeChooserFinished.invoke(
+            bridge->m_javaRef.get(), reinterpret_cast<jlong>(request)))
+        Logging::logError("cannot deliver WebKitWebView onDateTimeChooserFinished callback");
+    g_object_unref(request);
+}
+
 // A server or a proxy asks for a user name and password. The load waits until the app answers.
 gboolean JNIWebKitWebViewCache::onAuthenticate(
     WebKitWebView* webView, WebKitAuthenticationRequest* request, WebKitWebViewBridge* bridge)
@@ -2158,6 +2206,7 @@ WebKitWebViewBridge* JNIWebKitWebViewCache::createBridge(JNIEnv* env, jobject jn
         g_signal_connect(webView, "web-process-terminated", G_CALLBACK(onWebProcessTerminated), bridge),
         g_signal_connect(webView, "run-file-chooser", G_CALLBACK(onRunFileChooser), bridge),
         g_signal_connect(webView, "run-color-chooser", G_CALLBACK(onRunColorChooser), bridge),
+        g_signal_connect(webView, "run-date-time-chooser", G_CALLBACK(onRunDateTimeChooser), bridge),
         g_signal_connect(webView, "authenticate", G_CALLBACK(onAuthenticate), bridge),
         g_signal_connect(webView, "notify::is-playing-audio", G_CALLBACK(onIsPlayingAudioChanged), bridge),
         g_signal_connect(
@@ -2792,6 +2841,23 @@ void JNIWebKitWebViewCache::nativeColorChooserCancel(JNIEnv*, jobject, jlong req
 {
     // Gives the field back the color it had when it asked.
     webkit_color_chooser_request_cancel(JNI::from_jlong<WebKitColorChooserRequest>(requestPtr));
+}
+
+void JNIWebKitWebViewCache::nativeDateTimeChooserSelect(JNIEnv*, jobject, jlong requestPtr, jstring value)
+{
+    auto* request = JNI::from_jlong<WebKitDateTimeChooserRequest>(requestPtr);
+    // The JNI::String must outlive its content, whose release uses the Java string.
+    const JNI::String javaValue(value);
+    const auto content = javaValue.getContent();
+    // An empty string clears the field. WebKit refuses a value that is not in the format of the field and keeps the
+    // request open, so cancel it then.
+    if (!content || !webkit_date_time_chooser_request_select_value(request, content.get()))
+        webkit_date_time_chooser_request_cancel(request);
+}
+
+void JNIWebKitWebViewCache::nativeDateTimeChooserCancel(JNIEnv*, jobject, jlong requestPtr)
+{
+    webkit_date_time_chooser_request_cancel(JNI::from_jlong<WebKitDateTimeChooserRequest>(requestPtr));
 }
 
 // The credentials are kept for the session, in memory only, as WebKit sends them again for the other pages of the
