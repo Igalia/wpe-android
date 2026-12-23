@@ -43,14 +43,11 @@ jobs:
           emulator-build: 16428233
           # The WebDriver tests use another system image on the same self-hosted runner.
           force-avd-creation: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          # When Android crashes and restarts, only its kernel console says why.
+          emulator-options: -show-kernel -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           pre-emulator-launch-script: ./gradlew wpeview:assembleDebug wpeview:assembleDebugAndroidTest
-          # Each line runs in a shell of its own.
-          script: |
-            adb logcat -c || true
-            adb logcat -v threadtime > logcat.txt 2>&1 < /dev/null &
-            .github/scripts/watch-emulator.sh ./gradlew wpeview:connectedDebugAndroidTest --stacktrace
+          script: .github/scripts/watch-emulator.sh ./gradlew wpeview:connectedDebugAndroidTest --stacktrace
 
       - name: Summarize the test results
         if: always()
