@@ -159,6 +159,38 @@ public class WebView extends FrameLayout {
     @Nullable
     WPEView platformView;
     private @Nullable WPEInputMethodContext imContext;
+
+    // The input method's edits go through the editor, which keeps track of the text they leave. Its target is the
+    // context of the page that the view shows.
+    private final ImeEditor imeEditor = new ImeEditor(
+        new ImeEditor.Target() {
+            @Override
+            public void commitText(@NonNull String text) {
+                if (imContext != null)
+                    imContext.commitText(text);
+            }
+            @Override
+            public void deleteSurrounding(int offset, int count) {
+                if (imContext != null)
+                    imContext.deleteSurrounding(offset, count);
+            }
+            @Override
+            public void setSelection(int start, int end) {
+                if (imContext != null)
+                    imContext.setSelection(start, end);
+            }
+            @Override
+            public void setPreedit(@NonNull String text, int cursorOffset) {
+                if (imContext != null)
+                    imContext.setPreedit(text, cursorOffset);
+            }
+            @Override
+            public void finishPreedit() {
+                if (imContext != null)
+                    imContext.finishPreedit();
+            }
+        },
+        this::onImeSelectionChanged);
     @Nullable
     InputMethodManager inputMethodManager;
     // The input type and options that the input method was last restarted for.
@@ -493,6 +525,7 @@ public class WebView extends FrameLayout {
         viewAutofill.attach(newPage);
         platformView = newPage.getWPEView();
         imContext = newPage.getInputMethodContext();
+        imeEditor.reset();
         imeInputType = 0;
         imeOptions = 0;
         imeKeyboardKeptDown = false;
@@ -535,6 +568,7 @@ public class WebView extends FrameLayout {
         page = null;
         platformView = null;
         imContext = null;
+        imeEditor.reset();
         // The window shows the color of the view until another page joins it.
         applyBackgroundColor();
         pageGeneration++;
@@ -1892,6 +1926,10 @@ public class WebView extends FrameLayout {
 
     // The page tells when its field gains or loses the focus. Package-private: called by the page.
     void onImeFieldFocused(boolean focused) {
+        if (focused)
+            imeEditor.onFieldFocused();
+        else
+            imeEditor.reset();
         if (wpeToplevel == null)
             return;
         endTextInput();
@@ -1948,6 +1986,7 @@ public class WebView extends FrameLayout {
     // thinks it is composing and would send the whole word again with its next key, so restart it. The app's text
     // input ends too, as its next composing text would type the words again. Package-private: called by the page.
     void onImePreeditReset() {
+        imeEditor.onPreeditReset();
         endTextInput();
         if (!isInputFieldFocused() || inputMethodManager == null)
             return;
@@ -2123,6 +2162,21 @@ public class WebView extends FrameLayout {
             (hints & WPEInputHints.PRIVATE) != 0;
     }
 
+    // The page reports the text around the cursor in its focused field. Package-private: called by the page.
+    void onImeSurroundingChanged(@Nullable String text, int cursor, int anchor) {
+        imeEditor.onSurroundingChanged(text, cursor, anchor);
+    }
+
+    private void onImeSelectionChanged(int selectionStart, int selectionEnd, int composingStart, int composingEnd) {
+        if (isInputFieldFocused() && inputMethodManager != null)
+            inputMethodManager.updateSelection(this, selectionStart, selectionEnd, composingStart, composingEnd);
+    }
+
+    @NonNull
+    ImeEditor getImeEditor() {
+        return imeEditor;
+    }
+
     @Override
     public InputConnection onCreateInputConnection(@NonNull EditorInfo outAttrs) {
         if (!isInputFieldFocused() || imContext == null)
@@ -2132,7 +2186,13 @@ public class WebView extends FrameLayout {
         outAttrs.inputType = inputTypeForPurpose(purpose, hints);
         outAttrs.imeOptions = imeOptionsForPurpose(purpose, hints);
         outAttrs.actionLabel = null;
-        return new WPEInputConnection(this, /* fullEditor */ true, imContext);
+        // Left unknown (-1) when the text is not known, rather than an empty field.
+        if (imeEditor.isTextKnown()) {
+            outAttrs.initialSelStart = imeEditor.getSelectionStart();
+            outAttrs.initialSelEnd = imeEditor.getSelectionEnd();
+            outAttrs.setInitialSurroundingText(imeEditor.getText());
+        }
+        return new WPEInputConnection(this, /* fullEditor */ true);
     }
 
     @Override
