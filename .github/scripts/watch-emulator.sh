@@ -7,19 +7,19 @@ command=$!
 
 watch_emulator() {
     local misses=0
-    while sleep 30; do
-        if timeout 20 adb shell true; then
+    while sleep 30 3>&-; do
+        if timeout 20 adb shell true 3>&-; then
             misses=0
         elif (( ++misses == 4 )); then
             echo "::error::The emulator stopped answering" >&3
             kill "$command"
-            sleep 30
+            sleep 30 3>&-
             kill -KILL "$command"
             return
         fi
     done
 }
-# A leftover sleep must not keep the output of the step open.
+# Only the watcher itself has the output of the step, as 3. A leftover sleep would keep it open.
 watch_emulator 3>&1 > /dev/null 2>&1 < /dev/null &
 watcher=$!
 
