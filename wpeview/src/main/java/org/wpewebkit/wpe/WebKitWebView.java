@@ -313,6 +313,8 @@ public final class WebKitWebView {
         return mNativePtr != 0 && nativeRestoreState(mNativePtr, state);
     }
 
+    public boolean isFormResult() { return mNativePtr != 0 && nativeIsFormResult(mNativePtr); }
+
     public boolean canGoBack() { return mNativePtr != 0 && nativeCanGoBack(mNativePtr); }
 
     public boolean canGoForward() { return mNativePtr != 0 && nativeCanGoForward(mNativePtr); }
@@ -1103,6 +1105,7 @@ public final class WebKitWebView {
     private native void nativeTerminateWebProcess(long nativePtr);
     private native byte[] nativeSaveState(long nativePtr);
     private native boolean nativeRestoreState(long nativePtr, @NonNull byte[] state);
+    private native boolean nativeIsFormResult(long nativePtr);
     private native boolean nativeCanGoBack(long nativePtr);
     private native boolean nativeCanGoForward(long nativePtr);
     private native void nativeFileChooserSelect(long requestPtr, @NonNull String[] paths);

@@ -597,6 +597,19 @@ public final class WebPage {
     }
 
     /**
+     * Whether the page that committed last is the answer to a form sent with POST. WebKit has no other way to load such
+     * a page again than to send the form again, unless its cache holds the page, and WPEView does not ask the app
+     * first, so that may order something twice. An app that ends the web processes of hidden pages, to load them again
+     * later, leaves such a page alone. The error page of a form that could not be sent counts as its answer too, to be
+     * on the safe side. A server that takes a form and then redirects to a page to show, as many do, gives a page that
+     * is no answer to the form. It stays the same after the web process ends, and is false once the page is destroyed.
+     */
+    public boolean isFormResult() {
+        checkThread();
+        return !destroyed && webKitWebView.isFormResult();
+    }
+
+    /**
      * Mutes or unmutes the sound of the page, as {@link WebView#setAudioMuted} does. The page stays muted for what it
      * loads later, in any view, until it is unmuted. A new page starts unmuted.
      */

@@ -189,6 +189,10 @@ struct WebKitWebViewBridge {
     // starts is replaced by the next one. The method is for the failure of the load.
     std::string m_navigationUri;
     std::string m_navigationMethod;
+    // Whether the current main frame load sends a form with POST, unless the server redirected it to a page that it
+    // gets, and whether the page that committed last came from such a load.
+    bool m_loadIsPost {false};
+    bool m_pageIsPost {false};
     // The address of the content that the app asked to show in place of a page (nativeLoadAlternateHtml), until the
     // next load starts. WebKit decides on no navigation for it, but may still decide on one the app asked for just
     // before, which the content replaces and whose load never starts.
@@ -422,6 +426,7 @@ public:
             JNI::NativeMethod<void(jlong)>("nativeTerminateWebProcess", nativeTerminateWebProcess),
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
             JNI::NativeMethod<jboolean(jlong, jbyteArray)>("nativeRestoreState", nativeRestoreState),
+            JNI::NativeMethod<jboolean(jlong)>("nativeIsFormResult", nativeIsFormResult),
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoBack", nativeCanGoBack),
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoForward", nativeCanGoForward),
             JNI::NativeMethod<void(jlong, jstringArray)>("nativeFileChooserSelect", nativeFileChooserSelect),
@@ -600,6 +605,7 @@ private:
     static void nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr);
     static jbyteArray nativeSaveState(JNIEnv* env, jobject, jlong nativePtr);
     static jboolean nativeRestoreState(JNIEnv* env, jobject, jlong nativePtr, jbyteArray data);
+    static jboolean nativeIsFormResult(JNIEnv*, jobject, jlong nativePtr);
     static jboolean nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr);
     static jboolean nativeCanGoForward(JNIEnv*, jobject, jlong nativePtr);
     static void nativeFileChooserSelect(JNIEnv*, jobject, jlong requestPtr, jstringArray pathsArray);
@@ -724,7 +730,11 @@ void JNIWebKitWebViewCache::onLoadChanged(
     // WEBKIT_LOAD_REDIRECTED and WEBKIT_LOAD_COMMITTED are intentionally not surfaced, but a page that commits is
     // reported as visited.
     if (loadEvent == WEBKIT_LOAD_STARTED) {
-        auto jUri = JNI::String(startedLoadUri(bridge));
+        const char* uri = startedLoadUri(bridge);
+        auto jUri = JNI::String(uri);
+        // WebKit decides on no navigation for its error page, which stands at the address of the load that failed, so
+        // the error page of a form counts as its answer.
+        bridge->m_loadIsPost = uri && bridge->m_navigationUri == uri && bridge->m_navigationMethod == "POST";
         // Each navigation is decided on before its load starts. Should a load start without, the loads of the app still
         // to be decided on are no longer taken as the app's, as after a navigation of the page.
         if (!bridge->m_navigationPending)
@@ -782,6 +792,7 @@ void JNIWebKitWebViewCache::onLoadCommitted(WebKitWebView* webView, WebKitWebVie
         = bridge->m_appLoadUris.empty() ? permissionOrigin(webkit_web_view_get_uri(webView)) : std::string();
     bridge->m_loadStarting = false;
     bridge->m_pageCommitted = true;
+    bridge->m_pageIsPost = bridge->m_loadIsPost;
     bridge->m_certificate = committedCertificate(webView);
     updateAwaitsFirstPage(bridge);
     // The new page ends the frames of the old one and their loads, so their navigations no longer count. The
@@ -1302,6 +1313,9 @@ gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPol
             bridge->m_navigationUri = uri ? uri : "";
             bridge->m_navigationMethod = method ? method : "GET";
             bridge->m_navigationPending = true;
+            // A redirect goes on with the load that started. Any other navigation may start once that load committed.
+            if (webkit_navigation_action_is_redirect(action))
+                bridge->m_loadIsPost = bridge->m_navigationMethod == "POST";
         }
         countNavigation(bridge, action, isMainFrame, isAppLoad || isOpenedByUser);
         return FALSE;
@@ -2754,6 +2768,11 @@ jboolean JNIWebKitWebViewCache::nativeRestoreState(JNIEnv* env, jobject, jlong n
         return JNI_FALSE;
     webkit_web_view_go_to_back_forward_list_item(webView, item);
     return JNI_TRUE;
+}
+
+jboolean JNIWebKitWebViewCache::nativeIsFormResult(JNIEnv*, jobject, jlong nativePtr)
+{
+    return JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_pageIsPost;
 }
 
 jboolean JNIWebKitWebViewCache::nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr)

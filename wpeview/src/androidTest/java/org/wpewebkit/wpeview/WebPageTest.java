@@ -64,12 +64,16 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
+import static org.wpewebkit.wpeview.WebPageTestHelper.closedPort;
 import static org.wpewebkit.wpeview.WebPageTestHelper.evaluate;
 import static org.wpewebkit.wpeview.WebPageTestHelper.loadHtml;
+import static org.wpewebkit.wpeview.WebPageTestHelper.loadUrl;
 import static org.wpewebkit.wpeview.WebPageTestHelper.newPage;
 import static org.wpewebkit.wpeview.WebPageTestHelper.onMain;
 import static org.wpewebkit.wpeview.WebPageTestHelper.onMainGet;
+import static org.wpewebkit.wpeview.WebPageTestHelper.servePage;
 import static org.wpewebkit.wpeview.WebPageTestHelper.snapshot;
+import static org.wpewebkit.wpeview.WebPageTestHelper.waitFor;
 import static org.wpewebkit.wpeview.WebPageTestHelper.waitForResult;
 
 /**
@@ -216,6 +220,66 @@ public class WebPageTest {
             assertNull(page.getView());
         } finally {
             onMain(() -> view[0].destroy());
+        }
+    }
+
+    // Sends the form of the page, and waits until the page at the address finished loading.
+    private static void sendForm(WebPage page, WebPageTestHelper.RecordingClient client, String url)
+        throws InterruptedException {
+        client.finishedUrls.clear();
+        onMain(() -> page.evaluateJavascript("document.forms[0].submit()", null));
+        client.waitForFinishedLoad(url);
+    }
+
+    /**
+     * The answer to a form sent with POST sends the form again when it loads again, and the page tells so, also for the
+     * error page when there is no answer. It does not for the page that a server redirects a form to, nor for the pages
+     * before and after the answer.
+     */
+    @Test
+    public void testFormResult() throws Exception {
+        HttpServer server = HttpServer.start();
+        try {
+            WebPageTestHelper.RecordingClient client = new WebPageTestHelper.RecordingClient();
+            WebPage page = newPage(context, client);
+            pages.add(page);
+            String result = servePage(server, "/result", "<p>result</p>");
+            String form = servePage(server, "/form", "<form method=post action=/result><input name=a value=b></form>");
+            loadUrl(page, client, form);
+            assertFalse("A page loaded with GET", onMainGet(page::isFormResult));
+
+            sendForm(page, client, result);
+            assertEquals("POST", server.getLastRequest("/result").getMethod());
+            assertTrue("The answer to a form", onMainGet(page::isFormResult));
+            onMain(page::terminateWebProcess);
+            assertTrue("The answer after its web process ended", onMainGet(page::isFormResult));
+
+            loadUrl(page, client, form);
+            assertFalse("The next page", onMainGet(page::isFormResult));
+            client.finishedUrls.clear();
+            onMain(page::goBack);
+            client.waitForFinishedLoad(result);
+            assertTrue("The answer after going back to it", onMainGet(page::isFormResult));
+            evaluate(page, "history.pushState(null, '', '#part')");
+            assertTrue("A navigation within the answer", onMainGet(page::isFormResult));
+
+            HttpResponse redirect = new HttpResponse();
+            redirect.setStatusCode(303);
+            redirect.setStatusMessage("See Other");
+            redirect.addHeader("Location", result);
+            server.setResponse("/redirect", redirect);
+            loadUrl(page, client, servePage(server, "/redirected-form", "<form method=post action=/redirect></form>"));
+            sendForm(page, client, result);
+            assertEquals("POST", server.getLastRequest("/redirect").getMethod());
+            assertFalse("The page that the server redirected a form to", onMainGet(page::isFormResult));
+
+            String refused = "http://localhost:" + closedPort() + "/";
+            loadUrl(page, client,
+                    servePage(server, "/refused-form", "<form method=post action=" + refused + "></form>"));
+            onMain(() -> page.evaluateJavascript("document.forms[0].submit()", null));
+            waitFor("The error page of a form that could not be sent", page::isFormResult);
+        } finally {
+            server.shutdown();
         }
     }
 
