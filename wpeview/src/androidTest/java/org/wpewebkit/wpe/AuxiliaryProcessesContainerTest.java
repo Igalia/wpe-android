@@ -83,8 +83,10 @@ public class AuxiliaryProcessesContainerTest {
     final List<ServiceConnection> unboundServices = new ArrayList<>();
     // How many services the container had bound when it unbound each of unboundServices.
     final List<Integer> boundBeforeUnbinding = new ArrayList<>();
+    // The number of web processes each time the container told that it changed.
+    final List<Integer> webProcessCounts = new ArrayList<>();
     final AuxiliaryProcessesContainer container =
-        new AuxiliaryProcessesContainer(this::bindService, this::unbindService);
+        new AuxiliaryProcessesContainer(this::bindService, this::unbindService, this::onWebProcessCountChanged);
     // Tells the container what WPERuntime tells it.
     final WPEServiceConnectionListener listener = new WPEServiceConnectionListener() {
         @Override
@@ -126,6 +128,8 @@ public class AuxiliaryProcessesContainerTest {
         unboundServices.add(connection);
         boundBeforeUnbinding.add(boundServices.size());
     }
+
+    private void onWebProcessCountChanged() { webProcessCounts.add(container.getWebProcessCount()); }
 
     private static void onMainThread(@NonNull Runnable runnable) {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(runnable);
@@ -238,6 +242,31 @@ public class AuxiliaryProcessesContainerTest {
         });
         assertEquals(1, firstAvailableSlot());
         assertEquals(1, unboundServices.size());
+    }
+
+    /**
+     * A web process counts from its launch until WebKit or Android ends it, not until its slot is free, so that an app
+     * that ends processes to make room does not end more while it waits for them.
+     */
+    @Test
+    public void testWebProcessCountLeavesOutProcessesThatAreEnding() throws IOException {
+        FakeService service = new FakeService();
+        connect(launchProcess(1), service);
+        WPEServiceConnection second = launchProcess(2);
+        connect(second, new FakeService());
+        connect(launchProcess(3, WPEProcessType.NetworkProcess), new FakeService());
+        assertEquals("Only web processes count", List.of(1, 2), webProcessCounts);
+
+        onMainThread(() -> container.unregister(1));
+        assertEquals(List.of(1, 2, 1), webProcessCounts);
+        assertEquals("The process of slot 0 still runs", 2, firstAvailableSlot());
+        service.endProcess();
+        onMainThread(() -> container.unregister(1));
+        assertEquals("The process no longer counted when it ended", List.of(1, 2, 1), webProcessCounts);
+
+        onMainThread(() -> listener.onServiceDisconnected(second));
+        onMainThread(() -> container.unregister(3));
+        assertEquals(List.of(1, 2, 1, 0), webProcessCounts);
     }
 
     @Test
