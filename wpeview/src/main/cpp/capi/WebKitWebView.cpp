@@ -419,6 +419,7 @@ public:
                 "nativeCaptureSnapshot", nativeCaptureSnapshot),
             JNI::NativeMethod<void(jlong, jlong, jboolean, jstring)>(
                 "nativeScriptDialogAnswer", nativeScriptDialogAnswer),
+            JNI::NativeMethod<void(jlong)>("nativeTryClose", nativeTryClose),
             JNI::NativeMethod<void(jlong)>("nativeTerminateWebProcess", nativeTerminateWebProcess),
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
             JNI::NativeMethod<jboolean(jlong, jbyteArray)>("nativeRestoreState", nativeRestoreState),
@@ -597,6 +598,7 @@ private:
         JNIWebKitWebViewSnapshotCallbackHolder callbackHolder);
     static void nativeScriptDialogAnswer(
         JNIEnv*, jobject, jlong nativePtr, jlong dialogId, jboolean confirm, jstring text);
+    static void nativeTryClose(JNIEnv*, jobject, jlong nativePtr);
     static void nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr);
     static jbyteArray nativeSaveState(JNIEnv* env, jobject, jlong nativePtr);
     static jboolean nativeRestoreState(JNIEnv* env, jobject, jlong nativePtr, jbyteArray data);
@@ -2673,6 +2675,11 @@ void JNIWebKitWebViewCache::nativeScriptDialogAnswer(
     auto javaText = JNI::String(text);
     answerScriptDialog(JNI::from_jlong<WebKitWebViewBridge>(nativePtr), dialogId, static_cast<gboolean>(confirm),
         javaText.getContent().get());
+}
+
+void JNIWebKitWebViewCache::nativeTryClose(JNIEnv*, jobject, jlong nativePtr)
+{
+    webkit_web_view_try_close(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
 }
 
 void JNIWebKitWebViewCache::nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr)

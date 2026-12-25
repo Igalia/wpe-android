@@ -423,6 +423,18 @@ the user typed. A built-in dialog that is open when its page stops being shown,
 as when its view leaves the window or the page leaves the view, closes the same
 way.
 
+An app that closes a tab asks its page first with `WebPage.tryClose()`, which
+runs the `beforeunload` handlers as a navigation does, and hears once whether
+the page can be destroyed. WebKit sends the `close` signal when the page
+agrees, the same one that `window.close()` sends and that otherwise goes to
+`onCloseWindow()`, and sends nothing when the page stays. So while a callback
+waits, `WebPage` takes that signal as the answer to close, and a cancelled
+`beforeunload` confirmation as the answer to stay. The callback hears it from
+the main loop, once WebKit and the view are done with the question, so it can
+destroy the page or ask it again. A page that cannot answer can be closed: one
+whose web process ended, or that does not answer in the time that WebKit gives
+it.
+
 Color, date and time fields ask the chrome client for a value, with
 `onShowColorChooser()` and `onShowDateTimeChooser()`, and WPEView has no dialog
 of its own for them. The values and limits of a date or time field are strings
