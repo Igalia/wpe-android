@@ -45,7 +45,8 @@ jobs:
           # The instrumentation tests use another system image on the same self-hosted runner.
           force-avd-creation: true
           # When Android crashes and restarts, only its kernel console says why.
-          emulator-options: -show-kernel -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          # GLAsyncSwap can crash the kernel when a process ends while the emulator still draws for it.
+          emulator-options: -show-kernel -feature -GLAsyncSwap -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           # Each line runs in a shell of its own.
           script: |
