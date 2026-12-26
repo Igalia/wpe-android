@@ -305,6 +305,10 @@ public final class WebKitWebView {
         }
     }
 
+    public boolean sharesWebProcess(@NonNull WebKitWebView other) {
+        return mNativePtr != 0 && other.mNativePtr != 0 && nativeSharesWebProcess(mNativePtr, other.mNativePtr);
+    }
+
     public @Nullable byte[] saveState() { return mNativePtr != 0 ? nativeSaveState(mNativePtr) : null; }
 
     // Restores the Back/Forward list and loads its current page. Returns false if WebKit cannot read the state, or if
@@ -1103,6 +1107,7 @@ public final class WebKitWebView {
                                                           @Nullable EvalCallbackHolder callbackHolder);
     private native void nativeScriptDialogAnswer(long nativePtr, long dialogId, boolean confirm, @Nullable String text);
     private native void nativeTerminateWebProcess(long nativePtr);
+    private native boolean nativeSharesWebProcess(long nativePtr, long otherPtr);
     private native byte[] nativeSaveState(long nativePtr);
     private native boolean nativeRestoreState(long nativePtr, @NonNull byte[] state);
     private native boolean nativeIsFormResult(long nativePtr);

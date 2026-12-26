@@ -424,6 +424,7 @@ public:
             JNI::NativeMethod<void(jlong, jlong, jboolean, jstring)>(
                 "nativeScriptDialogAnswer", nativeScriptDialogAnswer),
             JNI::NativeMethod<void(jlong)>("nativeTerminateWebProcess", nativeTerminateWebProcess),
+            JNI::NativeMethod<jboolean(jlong, jlong)>("nativeSharesWebProcess", nativeSharesWebProcess),
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
             JNI::NativeMethod<jboolean(jlong, jbyteArray)>("nativeRestoreState", nativeRestoreState),
             JNI::NativeMethod<jboolean(jlong)>("nativeIsFormResult", nativeIsFormResult),
@@ -603,6 +604,7 @@ private:
     static void nativeScriptDialogAnswer(
         JNIEnv*, jobject, jlong nativePtr, jlong dialogId, jboolean confirm, jstring text);
     static void nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr);
+    static jboolean nativeSharesWebProcess(JNIEnv*, jobject, jlong nativePtr, jlong otherPtr);
     static jbyteArray nativeSaveState(JNIEnv* env, jobject, jlong nativePtr);
     static jboolean nativeRestoreState(JNIEnv* env, jobject, jlong nativePtr, jbyteArray data);
     static jboolean nativeIsFormResult(JNIEnv*, jobject, jlong nativePtr);
@@ -2692,6 +2694,14 @@ void JNIWebKitWebViewCache::nativeScriptDialogAnswer(
 void JNIWebKitWebViewCache::nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr)
 {
     webkit_web_view_terminate_web_process(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+}
+
+jboolean JNIWebKitWebViewCache::nativeSharesWebProcess(JNIEnv*, jobject, jlong nativePtr, jlong otherPtr)
+{
+    return webkit_web_view_shares_web_process(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView,
+               JNI::from_jlong<WebKitWebViewBridge>(otherPtr)->m_webView)
+        ? JNI_TRUE
+        : JNI_FALSE;
 }
 
 // The icon of the page shown that best fits a size by size square, scaled down to fit it, or null if it has none.

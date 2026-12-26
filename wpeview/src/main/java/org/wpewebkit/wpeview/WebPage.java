@@ -836,6 +836,20 @@ public final class WebPage {
     }
 
     /**
+     * Whether the other page runs or loads in the web process of this one, so that {@link #terminateWebProcess()} ends
+     * both. A window usually runs in the process of the page that opened it, unless it opened without an opener and
+     * shows another site. Two pages that have nothing to do with each other may also share a process, as when both show
+     * the same site and one of them went back to it. The answer may change with each load, so ask again each time.
+     *
+     * <p>While a page loads in another web process, its own is still that of the page it shows. A page that has no web
+     * process, because it loaded nothing yet, its process ended or it is destroyed, shares none.
+     */
+    public boolean sharesWebProcess(@NonNull WebPage other) {
+        checkThread();
+        return !destroyed && !other.destroyed && webKitWebView.sharesWebProcess(other.webKitWebView);
+    }
+
+    /**
      * Saves the history of the page, for {@link #restoreState} to give it to a new page later, as
      * {@link WebView#saveState()} does. Returns null only once the page is destroyed.
      */
