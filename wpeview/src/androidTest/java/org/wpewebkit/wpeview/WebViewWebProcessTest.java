@@ -21,7 +21,9 @@ package org.wpewebkit.wpeview;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.os.Process;
+import android.os.SystemClock;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
@@ -269,6 +271,38 @@ public class WebViewWebProcessTest {
         waitForTermination(WebViewClient.WEB_PROCESS_TERMINATED_BY_API);
         assertNull(responsiveness.poll(QUIET_MILLISECONDS, TimeUnit.MILLISECONDS));
         assertEquals(true, fromWebView(WebView::isWebProcessResponsive));
+    }
+
+    private static void tap(WebView view) {
+        long time = SystemClock.uptimeMillis();
+        for (int action : new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(time, time, action, view.getWidth() / 2f, view.getHeight() / 2f, 0);
+            view.dispatchTouchEvent(event);
+            event.recycle();
+        }
+    }
+
+    /**
+     * A tap waits for the answer of the web process as other input does, even on a page that does not listen to
+     * touches. The web process answers those touches from another thread, which does not make it responsive again.
+     */
+    @Test
+    public void testTapsOnUnresponsiveWebProcess() throws Exception {
+        String page = setTitledPage("/page.html", "Page");
+
+        loadTitledPage(page, "Page");
+        forgetEarlierResponsiveness();
+        onWebView(view -> {
+            view.evaluateJavascript("for (;;) {}", null);
+            tap(view);
+        });
+        waitForResponsiveness("unresponsive");
+        onWebView(WebViewWebProcessTest::tap);
+        assertNull(responsiveness.poll(QUIET_MILLISECONDS, TimeUnit.MILLISECONDS));
+        assertEquals(false, fromWebView(WebView::isWebProcessResponsive));
+
+        onWebView(WebView::terminateWebProcess);
+        waitForTermination(WebViewClient.WEB_PROCESS_TERMINATED_BY_API);
     }
 
     /** A web process that answers again once its script is done is reported as responsive. */
