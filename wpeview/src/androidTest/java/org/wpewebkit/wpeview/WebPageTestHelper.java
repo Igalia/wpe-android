@@ -18,8 +18,12 @@
 
 package org.wpewebkit.wpeview;
 
+import android.app.ActivityManager;
+import android.content.Context;
 import android.graphics.Bitmap;
+import android.os.Process;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 
 import androidx.annotation.NonNull;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -37,6 +41,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -170,6 +175,43 @@ final class WebPageTestHelper {
             Thread.sleep(50);
         }
     }
+
+    /** Taps the middle of the view, which gives the page the user activation that beforeunload needs. */
+    static void tap(@NonNull WebView view) {
+        int[] location = new int[2];
+        int[] size = new int[2];
+        onMain(() -> {
+            view.getLocationOnScreen(location);
+            size[0] = view.getWidth();
+            size[1] = view.getHeight();
+        });
+        float x = location[0] + size[0] / 2f;
+        float y = location[1] + size[1] / 2f;
+        long downTime = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0);
+        MotionEvent up = MotionEvent.obtain(downTime, downTime + 50, MotionEvent.ACTION_UP, x, y, 0);
+        InstrumentationRegistry.getInstrumentation().sendPointerSync(down);
+        InstrumentationRegistry.getInstrumentation().sendPointerSync(up);
+        down.recycle();
+        up.recycle();
+    }
+
+    /** Sends the signal to the web processes of the app, one of which runs the page of the test. */
+    static void signalWebProcesses(int signal) {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        int found = 0;
+        for (ActivityManager.RunningAppProcessInfo process :
+             context.getSystemService(ActivityManager.class).getRunningAppProcesses()) {
+            if (process.processName.contains(":WPEWebProcess")) {
+                Process.sendSignal(process.pid, signal);
+                found++;
+            }
+        }
+        assertNotEquals("No web process", 0, found);
+    }
+
+    /** Ends the web processes of the app, as Android ends them to free memory. */
+    static void killWebProcesses() { signalWebProcesses(Process.SIGNAL_KILL); }
 
     /** Serves the HTML at the path, and returns its address. */
     static String servePage(@NonNull HttpServer server, @NonNull String path, @NonNull String html) {

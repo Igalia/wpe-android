@@ -138,10 +138,11 @@ public class WebPageChromeClient {
     }
 
     /**
-     * Tells the app of a JavaScript {@code beforeunload} confirmation, which asks whether to leave the page. Return
-     * {@code true} to take over the dialog, and call {@link WPEJsResult#confirm()} to leave or
-     * {@link WPEJsResult#cancel()} to stay, for example to let a navigation that the app started on a hidden page go
-     * on; return {@code false} for the built-in dialog, or the answer for a page that is not shown, which stays.
+     * Tells the app of a JavaScript {@code beforeunload} confirmation, which asks whether to leave the page, for
+     * another one or because the app wants to close it ({@link WebPage#tryClose}). Return {@code true} to take over the
+     * dialog, and call {@link WPEJsResult#confirm()} to leave or {@link WPEJsResult#cancel()} to stay, for example to
+     * let a navigation that the app started on a hidden page go on; return {@code false} for the built-in dialog, or
+     * the answer for a page that is not shown, which stays.
      */
     public boolean onJsBeforeUnload(@NonNull WebPage page, @Nullable String url, @Nullable String message,
                                     @NonNull WPEJsResult result) {

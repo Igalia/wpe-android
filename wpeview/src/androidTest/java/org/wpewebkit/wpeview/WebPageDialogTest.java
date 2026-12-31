@@ -19,9 +19,7 @@
 package org.wpewebkit.wpeview;
 
 import android.app.UiAutomation;
-import android.os.SystemClock;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -57,6 +55,7 @@ import static org.wpewebkit.wpeview.WebPageTestHelper.loadHtml;
 import static org.wpewebkit.wpeview.WebPageTestHelper.newPage;
 import static org.wpewebkit.wpeview.WebPageTestHelper.onMain;
 import static org.wpewebkit.wpeview.WebPageTestHelper.onMainGet;
+import static org.wpewebkit.wpeview.WebPageTestHelper.tap;
 import static org.wpewebkit.wpeview.WebPageTestHelper.waitForResult;
 
 /**
@@ -180,26 +179,6 @@ public class WebPageDialogTest {
         String value = result.poll(WebPageTestHelper.TIMEOUT_SECONDS, TimeUnit.SECONDS);
         assertNotNull("The script did not end", value);
         return value;
-    }
-
-    // A tap in the middle of the view, which gives the page the user activation that beforeunload needs.
-    private static void tap(WebView view) {
-        int[] location = new int[2];
-        int[] size = new int[2];
-        onMain(() -> {
-            view.getLocationOnScreen(location);
-            size[0] = view.getWidth();
-            size[1] = view.getHeight();
-        });
-        float x = location[0] + size[0] / 2f;
-        float y = location[1] + size[1] / 2f;
-        long downTime = SystemClock.uptimeMillis();
-        MotionEvent down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0);
-        MotionEvent up = MotionEvent.obtain(downTime, downTime + 50, MotionEvent.ACTION_UP, x, y, 0);
-        InstrumentationRegistry.getInstrumentation().sendPointerSync(down);
-        InstrumentationRegistry.getInstrumentation().sendPointerSync(up);
-        down.recycle();
-        up.recycle();
     }
 
     /**

@@ -1078,6 +1078,17 @@ public class WebView extends FrameLayout {
     }
 
     /**
+     * Asks the page whether it can be closed, as {@link WebPage#tryClose} does, so that a page with something to lose
+     * can ask the user first ({@link WebChromeClient#onJsBeforeUnload}). A view that shows no page can be closed.
+     */
+    public void tryClose(@NonNull WebPage.CloseCallback callback) {
+        if (page != null)
+            page.tryClose(callback);
+        else
+            mainHandler.post(() -> callback.onResult(true));
+    }
+
+    /**
      * Ends the web process that runs the page, for example when the page stops responding. The view then gets
      * {@link WebViewClient#onWebProcessTerminated} with {@link WebViewClient#WEB_PROCESS_TERMINATED_BY_API}, and stays
      * usable: {@link #reload()} loads the page again. Other views whose pages run in the same web process lose them

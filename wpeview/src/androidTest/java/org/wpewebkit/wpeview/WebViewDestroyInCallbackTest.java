@@ -18,9 +18,6 @@
 
 package org.wpewebkit.wpeview;
 
-import android.app.ActivityManager;
-import android.content.Context;
-import android.os.Process;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.ViewGroup;
@@ -30,7 +27,6 @@ import androidx.annotation.Nullable;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.After;
 import org.junit.Before;
@@ -48,7 +44,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -203,19 +198,6 @@ public class WebViewDestroyInCallbackTest {
                 other.get().destroy();
             });
         }
-    }
-
-    private static void killWebProcesses() {
-        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        ActivityManager manager = context.getSystemService(ActivityManager.class);
-        int killed = 0;
-        for (ActivityManager.RunningAppProcessInfo process : manager.getRunningAppProcesses()) {
-            if (process.processName.contains(":WPEWebProcess")) {
-                Process.killProcess(process.pid);
-                killed++;
-            }
-        }
-        assertNotEquals("No web process to end", 0, killed);
     }
 
     // A port that nothing listens on, so that a load from it fails at once.
@@ -432,7 +414,7 @@ public class WebViewDestroyInCallbackTest {
                 destroy(view);
             }
         }));
-        killWebProcesses();
+        WebPageTestHelper.killWebProcesses();
         assertDestroyedAndTheAppGoesOn();
     }
 
@@ -587,7 +569,7 @@ public class WebViewDestroyInCallbackTest {
     @Test
     public void testDestroyInOnPermissionRequestCanceledByTheEndOfTheWebProcess() throws Exception {
         loadAPageThatAsksAndDestroyWhenItsRequestEnds();
-        killWebProcesses();
+        WebPageTestHelper.killWebProcesses();
         assertDestroyedAndTheAppGoesOn();
     }
 

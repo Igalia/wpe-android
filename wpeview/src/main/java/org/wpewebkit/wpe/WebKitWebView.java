@@ -299,6 +299,14 @@ public final class WebKitWebView {
         }
     }
 
+    // Runs the beforeunload handlers of the page. The listener's onClose comes if the page agrees to close, maybe in
+    // this call when it has no handler to run.
+    public void tryClose() {
+        if (mNativePtr != 0) {
+            nativeTryClose(mNativePtr);
+        }
+    }
+
     public void terminateWebProcess() {
         if (mNativePtr != 0) {
             nativeTerminateWebProcess(mNativePtr);
@@ -1100,6 +1108,7 @@ public final class WebKitWebView {
                                                           double[] argumentNumbers, String worldName,
                                                           @Nullable EvalCallbackHolder callbackHolder);
     private native void nativeScriptDialogAnswer(long nativePtr, long dialogId, boolean confirm, @Nullable String text);
+    private native void nativeTryClose(long nativePtr);
     private native void nativeTerminateWebProcess(long nativePtr);
     private native byte[] nativeSaveState(long nativePtr);
     private native boolean nativeRestoreState(long nativePtr, @NonNull byte[] state);

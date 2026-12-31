@@ -18,15 +18,11 @@
 
 package org.wpewebkit.wpeview;
 
-import android.app.ActivityManager;
-import android.content.Context;
-import android.os.Process;
 import android.view.KeyEvent;
 
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.After;
 import org.junit.Before;
@@ -48,7 +44,6 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
@@ -184,20 +179,6 @@ public class WebViewWebProcessTest {
         titles.clear();
     }
 
-    // Ends the web processes of the app as Android ends them to free memory: the view's page runs in one of them.
-    private static void killWebProcesses() {
-        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        ActivityManager manager = context.getSystemService(ActivityManager.class);
-        int killed = 0;
-        for (ActivityManager.RunningAppProcessInfo process : manager.getRunningAppProcesses()) {
-            if (process.processName.contains(":WPEWebProcess")) {
-                Process.killProcess(process.pid);
-                killed++;
-            }
-        }
-        assertNotEquals("No web process to end", 0, killed);
-    }
-
     private void waitForTermination(int expectedReason) throws InterruptedException {
         Integer reason = terminations.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS);
         assertNotNull("The view did not report the end of its web process", reason);
@@ -308,7 +289,7 @@ public class WebViewWebProcessTest {
 
         loadTitledPage(first, "First");
         loadTitledPage(second, "Second");
-        killWebProcesses();
+        WebPageTestHelper.killWebProcesses();
         waitForTermination(WebViewClient.WEB_PROCESS_CRASHED);
         assertPageKept(second, "Second");
         assertEquals(true, fromWebView(WebView::canGoBack));

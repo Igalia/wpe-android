@@ -92,6 +92,17 @@ public final class WebPage {
         void onResult(@Nullable Bitmap bitmap);
     }
 
+    /** Receives the answer of a page that {@link #tryClose} asked to close, on the main thread. */
+    @FunctionalInterface
+    public interface CloseCallback {
+        /**
+         * Tells whether the page can be closed. The app then destroys it, which it can do right away.
+         *
+         * @param canClose false if the page asked whether to leave it, and the answer was to stay.
+         */
+        void onResult(boolean canClose);
+    }
+
     /**
      * Receives the results of a search in the page that {@link #findAllAsync} started, on the main thread: one for the
      * search, and one for each step to another match with {@link #findNext}, until another search starts, or
@@ -184,6 +195,8 @@ public final class WebPage {
     // The last alert() that was answered while the page was not shown, for the next view that shows it.
     @Nullable
     ScriptDialog alertToShow;
+    // Who asked the page to close and waits for its answer. Empty while the page is not asked.
+    private final ArrayList<CloseCallback> closeCallbacks = new ArrayList<>();
     // The request of the color field that the page has open, if any. WebKit has one at most.
     @Nullable
     ColorChooserResult colorChooser;
@@ -813,6 +826,50 @@ public final class WebPage {
     }
 
     /**
+     * Asks the page whether it can be closed, as when the user closes its tab. Its {@code beforeunload} handlers run,
+     * so a page with something to lose, such as a form that the user filled in, can ask the user first
+     * ({@link WebPageChromeClient#onJsBeforeUnload}). As when the user leaves a page for another, WebKit lets only a
+     * page that the user interacted with ask. This closes nothing: once {@code callback} hears that the page can be
+     * closed, the app destroys it.
+     *
+     * <p>The callback is called once, after this call returns, unless the page is destroyed first. It may destroy the
+     * page or ask it again. A page that cannot be asked can be closed: one whose web process ended or hangs, that waits
+     * for another dialog, or that another page takes the place of meanwhile. The question of a page that is not shown
+     * is cancelled, which keeps the page, unless the chrome client takes it, as {@link WebPageChromeClient} tells.
+     * While the page has not answered, it is not asked again, and its answer goes to each callback. Does nothing once
+     * the page is destroyed.
+     */
+    public void tryClose(@NonNull CloseCallback callback) {
+        checkThread();
+        Objects.requireNonNull(callback, "callback");
+        if (destroyed)
+            return;
+        closeCallbacks.add(callback);
+        // WebKit ignores this while the page is still being asked, and the callback hears that answer.
+        webKitWebView.tryClose();
+    }
+
+    // The callbacks hear the answer from the main loop, not in the call that brings it. There, WebKit may still count
+    // the page as being asked, and would ignore a callback that asks again, and a view may be letting go of the page.
+    // An answer that comes because the page is being destroyed, which cancels its question, reaches nobody.
+    // Package-private: called from the inner classes (avoids a synthetic accessor). Returns whether the page was asked.
+    boolean answerTryClose(boolean canClose) {
+        if (closeCallbacks.isEmpty())
+            return false;
+        ArrayList<CloseCallback> callbacks = new ArrayList<>(closeCallbacks);
+        closeCallbacks.clear();
+        context.getApplicationContext().getMainExecutor().execute(() -> {
+            for (CloseCallback callback : callbacks) {
+                // The one before may have destroyed the page.
+                if (destroyed)
+                    return;
+                callback.onResult(canClose);
+            }
+        });
+        return true;
+    }
+
+    /**
      * Ends the web process that runs the page, as {@link WebView#terminateWebProcess()} does. The page then gets
      * {@link WebPageClient#onWebProcessTerminated} with {@link WebPageClient#WEB_PROCESS_TERMINATED_BY_API}, and stays
      * usable.
@@ -1159,9 +1216,11 @@ public final class WebPage {
             colorChooser.end();
         if (dateTimeChooser != null)
             dateTimeChooser.end();
-        // The listener of a search, which may hold a view or an activity, goes with the clients.
+        // The listener of a search and the callbacks of tryClose(), which may hold a view or an activity, go with the
+        // clients.
         findText = null;
         findListener = null;
+        closeCallbacks.clear();
         mutedWhenDestroyed = webKitWebView.isMuted();
         destroyed = true;
         // This also cancels the requests of file, color, date and time fields, and denies the permission requests.
@@ -1266,7 +1325,8 @@ public final class WebPage {
     class PageListener implements WebKitWebView.Listener {
         @Override
         public void onClose() {
-            chromeClient.onCloseWindow(WebPage.this);
+            if (!answerTryClose(true))
+                chromeClient.onCloseWindow(WebPage.this);
         }
 
         @Override
@@ -1305,6 +1365,10 @@ public final class WebPage {
                 autofill.reset();
             client.doUpdateVisitedHistory(WebPage.this, uri, /* isReload */ false);
             updateTitle();
+            // The page that was asked is gone, and WebKit drops its answer if it ran in another web process. The user
+            // has not used the new page, so it has nothing to ask, and the question of the old one is about nothing.
+            if (committed && answerTryClose(true))
+                cancelScriptDialogs();
         }
 
         @Override
@@ -1355,6 +1419,8 @@ public final class WebPage {
             autofill.reset();
             if (view != null)
                 view.exitFullscreen();
+            // WebKit gives no answer for a page that is gone.
+            answerTryClose(true);
             client.onWebProcessTerminated(WebPage.this, reason);
         }
 
@@ -2014,6 +2080,9 @@ public final class WebPage {
             onAnswered = null;
             if (callback != null)
                 callback.run();
+            // WebKit tells when the page can be closed, but not when it stays.
+            if (type == WebKitWebView.SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM && !confirmed)
+                answerTryClose(false);
         }
     }
 
