@@ -24,6 +24,7 @@ import android.os.Looper;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.UiThread;
 
 import org.wpewebkit.wpe.WPEDisplay;
 import org.wpewebkit.wpe.WPERuntime;
@@ -40,6 +41,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.IntConsumer;
 
 /**
  * WebContext represents the shared engine and session state used by high-level {@link WebView} instances.
@@ -166,6 +168,49 @@ public class WebContext {
      */
     public static void enableRemoteInspector(int inspectorPort, boolean useHttpInspector) {
         WPERuntime.enableRemoteInspector(inspectorPort, useHttpInspector);
+    }
+
+    /**
+     * The most web processes that the app can have at once, for all its contexts together: each runs in an Android
+     * service, and WPEView's manifest declares this many. A page that needs one more gets none. Its load ends with
+     * {@link WebPageClient#onWebProcessTerminated}, as if its process had crashed, and so does each reload, until
+     * another web process ends.
+     */
+    public static int getMaxWebProcessCount() { return WPERuntime.getMaxWebProcessCount(); }
+
+    /**
+     * How many web processes the app has, for all its contexts together. Each page that loaded has one, also while no
+     * view shows it, which it may share with the windows it opened. WebKit has others that show no page: one it starts
+     * ahead of the next page, those of earlier pages that Back returns to, and those of destroyed pages, which it keeps
+     * for some minutes.
+     *
+     * <p>An app with many pages can make room before the count reaches {@link #getMaxWebProcessCount()}, by ending the
+     * processes of pages that no view shows with {@link WebPage#terminateWebProcess()}, and loading them again when it
+     * shows them. {@link WebPage#destroy()} may leave the process with WebKit. A process that is ending no longer
+     * counts, but another can take its place only once Android has ended it, a moment later, so leave some room.
+     */
+    @UiThread
+    public static int getWebProcessCount() {
+        WebPage.checkMainThread();
+        return WPERuntime.getInstance().getWebProcessCount();
+    }
+
+    /**
+     * Calls {@code listener} on the main thread with {@link #getWebProcessCount()} each time it changes, until
+     * {@link #removeWebProcessCountListener}. It is called a moment later, once for changes that come together, and not
+     * while WebKit starts or ends a process, so the app may end processes and destroy pages in it.
+     */
+    @UiThread
+    public static void addWebProcessCountListener(@NonNull IntConsumer listener) {
+        WebPage.checkMainThread();
+        WPERuntime.getInstance().addWebProcessCountListener(listener);
+    }
+
+    /** Stops calling a listener of {@link #addWebProcessCountListener}. */
+    @UiThread
+    public static void removeWebProcessCountListener(@NonNull IntConsumer listener) {
+        WebPage.checkMainThread();
+        WPERuntime.getInstance().removeWebProcessCountListener(listener);
     }
 
     /**

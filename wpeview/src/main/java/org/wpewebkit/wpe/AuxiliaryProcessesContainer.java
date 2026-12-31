@@ -52,6 +52,7 @@ final class AuxiliaryProcessesContainer {
     private final int[] firstAvailableSlot = new int[WPEProcessType.values().length];
     private final ServiceBinder serviceBinder;
     private final Consumer<ServiceConnection> unbindService;
+    private final Runnable onWebProcessCountChanged;
     // The priorities WebKit holds on processes, by identifier (see acquirePriority()).
     private final Map<Long, PriorityHold> priorityHolds = new HashMap<>();
     private long lastPriorityId = 0;
@@ -62,14 +63,34 @@ final class AuxiliaryProcessesContainer {
     // Whether the app is away, with none of its activities started (see onAppLeftFront()).
     private boolean appAway = false;
 
+    /**
+     * @param onWebProcessCountChanged Called each time getWebProcessCount() changes, also within WebKit's calls to
+     * start or end a process.
+     */
     AuxiliaryProcessesContainer(@NonNull ServiceBinder serviceBinder,
-                                @NonNull Consumer<ServiceConnection> unbindService) {
+                                @NonNull Consumer<ServiceConnection> unbindService,
+                                @NonNull Runnable onWebProcessCountChanged) {
         this.serviceBinder = serviceBinder;
         this.unbindService = unbindService;
+        this.onWebProcessCountChanged = onWebProcessCountChanged;
     }
 
     public int getFirstAvailableSlot(@NonNull WPEProcessType processType) {
         return firstAvailableSlot[processType.getValue()];
+    }
+
+    /**
+     * How many web processes run or start. One that was unregistered no longer counts, though it keeps its slot until
+     * it has ended (see unregister()): what frees slots by ending processes would otherwise end more than it needs
+     * while it waits for them.
+     */
+    public int getWebProcessCount() {
+        int count = 0;
+        for (AuxiliaryProcess process : pidToProcessMap.values()) {
+            if (process.getProcessType() == WPEProcessType.WebProcess)
+                count++;
+        }
+        return count;
     }
 
     /**
@@ -103,6 +124,9 @@ final class AuxiliaryProcessesContainer {
             if (processes[typeIdx][firstAvailableSlot[typeIdx]] == null)
                 break;
         }
+
+        if (connection.getProcessType() == WPEProcessType.WebProcess)
+            onWebProcessCountChanged.run();
     }
 
     // Unbinds the service of a process. Its slot stays taken until the process of the service has ended (see
@@ -129,6 +153,9 @@ final class AuxiliaryProcessesContainer {
         process.getServiceConnection().dispose();
         if (process.getServiceConnection().isConnected())
             unbind(process);
+
+        if (process.getProcessType() == WPEProcessType.WebProcess)
+            onWebProcessCountChanged.run();
     }
 
     /**

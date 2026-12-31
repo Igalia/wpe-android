@@ -597,6 +597,19 @@ public final class WebPage {
     }
 
     /**
+     * Whether the page that committed last is the answer to a form sent with POST. WebKit has no other way to load such
+     * a page again than to send the form again, unless its cache holds the page, and WPEView does not ask the app
+     * first, so that may order something twice. An app that ends the web processes of hidden pages, to load them again
+     * later, leaves such a page alone. The error page of a form that could not be sent counts as its answer too, to be
+     * on the safe side. A server that takes a form and then redirects to a page to show, as many do, gives a page that
+     * is no answer to the form. It stays the same after the web process ends, and is false once the page is destroyed.
+     */
+    public boolean isFormResult() {
+        checkThread();
+        return !destroyed && webKitWebView.isFormResult();
+    }
+
+    /**
      * Mutes or unmutes the sound of the page, as {@link WebView#setAudioMuted} does. The page stays muted for what it
      * loads later, in any view, until it is unmuted. A new page starts unmuted.
      */
@@ -820,6 +833,20 @@ public final class WebPage {
     public void terminateWebProcess() {
         checkThread();
         webKitWebView.terminateWebProcess();
+    }
+
+    /**
+     * Whether the other page runs or loads in the web process of this one, so that {@link #terminateWebProcess()} ends
+     * both. A window usually runs in the process of the page that opened it, unless it opened without an opener and
+     * shows another site. Two pages that have nothing to do with each other may also share a process, as when both show
+     * the same site and one of them went back to it. The answer may change with each load, so ask again each time.
+     *
+     * <p>While a page loads in another web process, its own is still that of the page it shows. A page that has no web
+     * process, because it loaded nothing yet, its process ended or it is destroyed, shares none.
+     */
+    public boolean sharesWebProcess(@NonNull WebPage other) {
+        checkThread();
+        return !destroyed && !other.destroyed && webKitWebView.sharesWebProcess(other.webKitWebView);
     }
 
     /**

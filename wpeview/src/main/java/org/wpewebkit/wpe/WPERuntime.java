@@ -26,6 +26,8 @@ package org.wpewebkit.wpe;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
@@ -37,10 +39,12 @@ import androidx.annotation.UiThread;
 import org.wpewebkit.wpe.services.ServiceUtils;
 import org.wpewebkit.wpe.services.WPEServiceConnection;
 import org.wpewebkit.wpe.services.WPEServiceConnectionListener;
+import org.wpewebkit.wpe.services.WPEServices;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntConsumer;
 
 @UiThread
 public final class WPERuntime {
@@ -129,10 +133,42 @@ public final class WPERuntime {
         }
     }
 
-    protected final AuxiliaryProcessesContainer auxiliaryProcesses =
-        new AuxiliaryProcessesContainer((service, connection, flags)
-                                            -> getApplicationContext().bindService(service, connection, flags),
-                                        connection -> getApplicationContext().unbindService(connection));
+    protected final AuxiliaryProcessesContainer auxiliaryProcesses = new AuxiliaryProcessesContainer(
+        (service, connection, flags)
+            -> getApplicationContext().bindService(service, connection, flags),
+        connection -> getApplicationContext().unbindService(connection), this::onWebProcessCountChanged);
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable webProcessCountReport = this::reportWebProcessCount;
+    private final List<IntConsumer> webProcessCountListeners = new ArrayList<>();
+
+    /** The most web processes that can run at once, as each runs in a service that the manifest declares. */
+    public static int getMaxWebProcessCount() { return WPEServices.MAX_AUX_PROCESSES; }
+
+    /** How many web processes run or start, without those that are ending. */
+    public int getWebProcessCount() { return auxiliaryProcesses.getWebProcessCount(); }
+
+    /** Calls the listener with the number of web processes a moment after it changes. */
+    public void addWebProcessCountListener(@NonNull IntConsumer listener) { webProcessCountListeners.add(listener); }
+
+    public void removeWebProcessCountListener(@NonNull IntConsumer listener) {
+        webProcessCountListeners.remove(listener);
+    }
+
+    // The count may change while WebKit starts or ends a process, often in a call of the app or a callback of a page. A
+    // listener that ended a page there would end it under WebKit, so the listeners are told later.
+    private void onWebProcessCountChanged() {
+        mainHandler.removeCallbacks(webProcessCountReport);
+        mainHandler.post(webProcessCountReport);
+    }
+
+    private void reportWebProcessCount() {
+        for (IntConsumer listener : new ArrayList<>(webProcessCountListeners)) {
+            // Another listener may have removed it.
+            if (webProcessCountListeners.contains(listener))
+                listener.accept(getWebProcessCount());
+        }
+    }
 
     private final WPEServiceConnectionListener serviceConnectionDelegate = new WPEServiceConnectionListener() {
         public void onCleanExit(@NonNull WPEServiceConnection connection) {
